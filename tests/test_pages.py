@@ -33,6 +33,7 @@ class AttachingCDP(PostsViaSend):
         self.loads = True  # whether a navigation reaches load on its own
         self.during_dispose: list[dict] = []  # pages another client opens meanwhile
         self.statuses: dict[str, int] = {}  # target -> its document's response status
+        self.silent: set[str] = set()  # sessions that never answer: a busy or closing tab
         self._sessions = 0
         self._targets: dict[str, str] = {}  # session -> target, for events
         self._contexts: dict[str, str | None] = {}  # session -> browser context
@@ -67,6 +68,8 @@ class AttachingCDP(PostsViaSend):
 
     async def send(self, method, params=None, session_id=None):
         self.calls.append((method, params or {}, session_id))
+        if session_id in self.silent:
+            await asyncio.Event().wait()
         if seconds := self.delay.get(method):
             await asyncio.sleep(seconds)
         if method in self.rejected and self.rejected[method] == session_id:
@@ -184,6 +187,7 @@ async def test_connect_takes_the_first_web_page_through_auto_attach(cdp):
         assert attach["autoAttach"] and attach["waitForDebuggerOnStart"] and attach["flatten"]
         assert browser.target_id == "T"
         assert browser.pages == [browser]
+        await settle()
         assert cdp.sent("Fetch.enable") == []  # nothing to block, nothing paused
         assert cdp.sent("Page.enable") == [({}, "S1")]
         assert browser._frame_id == "T"
@@ -306,6 +310,17 @@ async def test_a_page_another_client_opens_while_the_context_is_disposed_is_resu
         pass
     [session] = [s for s, target in cdp._targets.items() if target == "B"]
     assert ("Runtime.runIfWaitingForDebugger", {}, session) in cdp.calls
+
+
+@pytest.mark.parametrize("closing", [False, True], ids=["busy", "closing"])
+async def test_another_clients_page_that_never_answers_does_not_hold_up_ours(cdp, closing):
+    cdp.targets = [BUSY]
+    cdp.silent.add("S1")
+    async with asyncio.timeout(0.5), make_browser() as browser:
+        if closing:
+            cdp.detach("S1", "B")
+        page = await browser.new_page()
+        assert page.target_id == "T2" and await page.title() == "T2"
 
 
 async def test_closing_a_browser_in_a_new_context_disposes_the_context(cdp, caplog):

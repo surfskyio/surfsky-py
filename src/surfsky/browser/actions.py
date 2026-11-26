@@ -5,7 +5,7 @@ from pydantic.alias_generators import to_camel
 
 from ..types import KeyModifier, MouseButton, ScrollBehavior
 
-type Send = Callable[[str, dict[str, Any] | None], Awaitable[Any]]
+type Send = Callable[..., Awaitable[Any]]
 
 
 def cdp_params(**given: Any) -> dict[str, Any]:
@@ -17,7 +17,7 @@ class Keyboard:
         self._send = send
 
     async def type(self, text: str) -> Any:
-        return await self._send("Human.type", {"text": text})
+        return await self._send("Human.type", {"text": text}, timeout=2 * len(text))
 
     async def press(
         self,
@@ -88,7 +88,13 @@ class Mouse:
 
 
 class Actions:
-    async def send(self, method: str, params: dict[str, Any] | None = None) -> Any:
+    async def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
         raise NotImplementedError
 
     @property

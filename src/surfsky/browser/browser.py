@@ -223,7 +223,6 @@ class Browser(Page):
                         "Target.createTarget", {"url": "about:blank", **self._context}
                     )
                     await self._page_ready(created["targetId"])
-                await self._wait_ready()
         except BaseException:
             await self.close()
             raise

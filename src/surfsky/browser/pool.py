@@ -204,16 +204,17 @@ class BrowserPool:
 
     async def _start_browser(self) -> Browser:
         session = await self._client.profiles.start_one_time(**self.session_options)
+        browser = Browser(
+            session,
+            block_resources=self.blocked_resources,
+            block_urls=self.blocked_urls,
+            allow_urls=self.allowed_urls,
+        )
         try:
-            browser = Browser(
-                session,
-                block_resources=self.blocked_resources,
-                block_urls=self.blocked_urls,
-                allow_urls=self.allowed_urls,
-            )
             await browser.connect()
+            await browser._wait_ready()
         except BaseException:
-            await stop_session(self._client, session.internal_uuid)
+            await self._teardown(browser)
             raise
         logger.info(f"pool browser {browser.internal_uuid} started")
         return browser

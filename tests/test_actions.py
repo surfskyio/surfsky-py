@@ -5,7 +5,7 @@ class Recorder(Actions):
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict]] = []
 
-    async def send(self, method, params=None):
+    async def send(self, method, params=None, timeout=None):
         self.calls.append((method, params or {}))
         return {"ok": True}
 

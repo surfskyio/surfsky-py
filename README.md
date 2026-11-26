@@ -33,11 +33,11 @@ with Surfsky() as client:
     print(page.markdown)
 ```
 
-The page comes from a pre-started browser, so there is no session to stop.
-Formats: `html` (the default, cleaned, returned as `content`), `raw_html`,
-`markdown`, `links`, `screenshot` (base64) and `cookies`. `timeout` is in
-milliseconds here. The other options (`wait_for`, `actions`, `cookies`,
-`auto_captcha_solve`) are in the
+The page comes from a browser shared with your other scrapes or started for it, so
+there is no session to stop. Formats: `html` (the default, cleaned, returned as
+`content`), `raw_html`, `markdown`, `links`, `screenshot` (base64) and `cookies`.
+`timeout` is in milliseconds here. The other options (`wait_for`, `actions`,
+`proxy`, `retry`, `new_browser`, `auto_captcha_solve`) are in the
 [API reference](https://github.com/surfskyio/surfsky-py/blob/main/docs/api.md#client).
 
 `Surfsky` is the sync client: REST, `scrape` and `session`. `AsyncSurfsky` has

@@ -10,6 +10,7 @@ WaitUntil = Literal["domcontentloaded", "load", "networkidle", "commit"]
 ScrapeFormat = Literal["html", "raw_html", "markdown", "links", "screenshot", "cookies"]
 ScrapeResource = Literal["image", "media", "font", "stylesheet"]
 ProxyType = Literal["residential", "mobile"]
+ScrapeProxyType = Literal["datacenter", "residential", "mobile"]
 RegionalPool = Literal[
     "western",
     "europe",
@@ -112,19 +113,14 @@ class AntiCaptcha(Request):
     external_providers_initially_enabled: bool | None = None
 
 
-class ProxyTargeting(Request):
+class ProxyLocation(Request):
     country: str | None = None
     region: str | None = None
     city: str | None = None
-    type: ProxyType | None = None
     pool: RegionalPool | None = None
     asn: int | None = Field(default=None, ge=1, le=4294967295)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
-    session_minutes: int | None = Field(default=None, ge=1, le=10080)
-    unique_ip: bool | None = None
-    keep_asn: bool | None = None
-    keep_ip: bool | None = None
 
     @model_validator(mode="after")
     def check_targeting(self) -> Self:
@@ -144,6 +140,14 @@ class ProxyTargeting(Request):
         if self.asn and not self.country:
             raise ValueError("asn targeting requires country")
         return self
+
+
+class ProxyTargeting(ProxyLocation):
+    type: ProxyType | None = None
+    session_minutes: int | None = Field(default=None, ge=1, le=10080)
+    unique_ip: bool | None = None
+    keep_asn: bool | None = None
+    keep_ip: bool | None = None
 
 
 class ProxyGeo(ProxyTargeting): ...
@@ -262,13 +266,16 @@ ScrapeAction = Annotated[
 ]
 
 
-class ScrapeRequest(Request):
+class ScrapeProxy(ProxyLocation):
+    type: ScrapeProxyType | None = None
+
+
+class ScrapeBase(Request):
     url: str
     formats: list[ScrapeFormat] | None = None
     only_main_content: bool | None = None
     screenshot: bool | None = None
     screenshot_options: ScreenshotOptions | None = None
-    cookies: str | list[dict[str, Any]] | None = None
     wait: float | None = Field(default=None, ge=0, le=60)  # seconds
     wait_until: WaitUntil | None = None
     wait_for: str | None = None
@@ -276,6 +283,16 @@ class ScrapeRequest(Request):
     auto_captcha_solve: bool | None = None
     actions: list[ScrapeAction] | None = Field(default=None, max_length=10)
     block_resources: list[ScrapeResource] | None = None
+
+
+class ScrapeRequest(ScrapeBase):
+    proxy: ScrapeProxy | None = None
+    retry: bool | None = None
+    new_browser: bool | None = None
+
+
+class ProfileScrapeRequest(ScrapeBase):
+    cookies: str | list[dict[str, Any]] | None = None
 
 
 class InspectorPage(Model):
@@ -376,6 +393,17 @@ class ChallengeResult(Model):
     cost_usd: float | None = None
 
 
+class ScrapeResultProxy(Model):
+    type: ScrapeProxyType | str
+    country: str | None = None
+    region: str | None = None
+    city: str | None = None
+    asn: int | None = None
+    pool: RegionalPool | str | None = None
+    lat: float | None = None
+    lon: float | None = None
+
+
 class ScrapeResult(Model):
     url: str | None = None
     final_url: str | None = None
@@ -385,6 +413,7 @@ class ScrapeResult(Model):
     content_type: str | None = None
     metadata: ScrapeMetadata | None = None
     challenge: ScrapeChallenge | None = None
+    proxy: ScrapeResultProxy | None = None
     cookies: list[Cookie] | None = None  # the "cookies" format: the jar after the scrape
     content: str | None = None  # the "html" format: cleaned HTML
     raw_html: str | None = None
@@ -501,6 +530,7 @@ __all__ = [
     "ScrapeFormat",
     "ScrapeResource",
     "ProxyType",
+    "ScrapeProxyType",
     "RegionalPool",
     "ExportFormat",
     "ProfileOrdering",
@@ -532,7 +562,9 @@ __all__ = [
     "WaitAction",
     "SolveAction",
     "ScrapeAction",
+    "ScrapeProxy",
     "ScrapeRequest",
+    "ProfileScrapeRequest",
     "InspectorPage",
     "Inspector",
     "Session",
@@ -544,6 +576,7 @@ __all__ = [
     "ScrapeMetadata",
     "ScrapeChallenge",
     "ChallengeResult",
+    "ScrapeResultProxy",
     "ScrapeResult",
     "BatchDeleteResult",
     "StopAllResult",

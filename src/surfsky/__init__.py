@@ -42,7 +42,12 @@ from .proxy import (
     ProxySource,
     ProxyTemplate,
 )
-from .resources.profiles import ProfileUpdate, ScrapeOptions, SessionOptions
+from .resources.profiles import (
+    ProfileScrapeOptions,
+    ProfileUpdate,
+    ScrapeOptions,
+    SessionOptions,
+)
 from .types import *  # noqa: F403
 
 __version__ = version("surfsky")
@@ -54,6 +59,7 @@ __all__ = [
     "SessionOptions",
     "ProfileUpdate",
     "ScrapeOptions",
+    "ProfileScrapeOptions",
     "Browser",
     "Page",
     "BrowserPool",

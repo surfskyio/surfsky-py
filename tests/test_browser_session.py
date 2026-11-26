@@ -774,6 +774,16 @@ async def test_send_applies_the_command_timeout():
         await browser.send("Human.click", {})
 
 
+async def test_typing_a_long_text_outlasts_the_command_timeout():
+    class SlowCDP:
+        async def send(self, method, params=None, session_id=None):
+            await asyncio.sleep(0.2)
+
+    browser = make_browser(command_timeout=0.05)
+    browser._client = SlowCDP()  # type: ignore[assignment]
+    await browser.keyboard.type("x" * 150)
+
+
 async def test_stop_session_survives_cancellation():
     client = StoppingClient(0.01)
 
@@ -860,6 +870,7 @@ def fake_cdp(monkeypatch) -> FakeConnectCDP:
 async def test_connect_enables_fetch_with_resource_type_patterns(fake_cdp):
     browser = make_browser(block_resources=HEAVY)
     await browser.connect()
+    await asyncio.sleep(0.01)
     assert fake_cdp.fetch_enable_params == {
         "patterns": [
             {"urlPattern": "*", "resourceType": "Font"},
@@ -903,13 +914,12 @@ class FailingFetchCDP(FakeConnectCDP):
         return await super().send(method, params, session_id)
 
 
-async def test_connect_raises_a_failed_setup_command(monkeypatch):
+async def test_the_first_command_raises_a_failed_setup_command(monkeypatch):
     fake = FailingFetchCDP()
     monkeypatch.setattr(mod, "CDPClient", lambda ws, **kw: fake)
-    browser = make_browser(block_resources=HEAVY)
-    with pytest.raises(RuntimeError, match="Fetch.enable rejected"):
-        await browser.connect()
-    assert not fake.connected
+    async with make_browser(block_resources=HEAVY) as browser:
+        with pytest.raises(RuntimeError, match="Fetch.enable rejected"):
+            await browser.title()
 
 
 async def test_async_context_manager_connects_and_closes(fake_cdp):
@@ -1613,6 +1623,7 @@ async def test_a_capture_cancelled_during_its_enable_is_still_stopped(monkeypatc
 async def test_connect_blocks_url_patterns_too(fake_cdp):
     browser = make_browser(block_resources={"image"}, block_urls=["*analytics*", "*.woff2"])
     await browser.connect()
+    await asyncio.sleep(0.01)
     assert fake_cdp.fetch_enable_params == {
         "patterns": [
             {"urlPattern": "*", "resourceType": "Image"},

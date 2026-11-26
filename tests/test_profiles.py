@@ -10,6 +10,8 @@ from surfsky import (
     BadRequestError,
     ClickAction,
     Fingerprint,
+    ScrapeProxy,
+    ScrapeResultProxy,
     ScreenshotOptions,
     WaitAction,
 )
@@ -162,6 +164,69 @@ def test_scrape_without_a_session_posts_one_object_to_slash_scrape(httpx_mock, c
         "block_resources": [],  # [] blocks nothing; None leaves the server default
     }
     assert request.extensions["timeout"]["read"] == 150.0
+
+
+def test_scrape_sends_proxy_retry_and_browser_choice(httpx_mock, client):
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/scrape", is_reusable=True,
+        json={"success": True, "data": {
+            "content": "", "proxy": {"type": "residential", "country": "DE"},
+        }},
+    )
+    result = client.scrape(
+        "https://x", proxy=ScrapeProxy(type="residential", country="DE"),
+        retry=False,
+    )
+    client.scrape("https://x", proxy=ScrapeProxy(country="DE"), new_browser=True)
+    assert result.proxy == ScrapeResultProxy(type="residential", country="DE")
+    kept, fresh = (json.loads(r.content) for r in httpx_mock.get_requests())
+    assert kept == {
+        "url": "https://x", "proxy": {"type": "residential", "country": "DE"},
+        "retry": False,
+    }
+    assert fresh == {"url": "https://x", "proxy": {"country": "DE"}, "new_browser": True}
+
+
+def test_scrape_sends_the_proxy_location(httpx_mock, client):
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/scrape", is_reusable=True,
+        json={"success": True, "data": {"content": ""}},
+    )
+    located = {"country": "US", "region": "california", "city": "los angeles", "asn": 7018}
+    client.scrape("https://x", proxy=ScrapeProxy(type="residential", **located))
+    client.scrape("https://x", proxy=ScrapeProxy(pool="westeurope"))
+    client.scrape("https://x", proxy=ScrapeProxy(type="mobile", lat=48.85, lon=2.35))
+    bodies = [json.loads(r.content)["proxy"] for r in httpx_mock.get_requests()]
+    assert bodies == [
+        {"type": "residential", **located},
+        {"pool": "westeurope"},
+        {"type": "mobile", "lat": 48.85, "lon": 2.35},
+    ]
+
+
+def test_scrape_proxy_refuses_a_session_proxy_field():
+    with pytest.raises(ValidationError, match="session_minutes"):
+        ScrapeProxy(country="US", session_minutes=10)
+
+
+def test_cookies_go_only_to_a_scrape_in_your_own_session(httpx_mock, client):
+    with pytest.raises(ValidationError, match="cookies"):
+        client.scrape("https://x", cookies="a=b")
+    for option in (
+        {"proxy": ScrapeProxy(type="mobile")},
+        {"retry": False},
+        {"new_browser": True},
+    ):
+        with pytest.raises(ValidationError, match=next(iter(option))):
+            client.profiles.scrape("sess", "https://x", **option)
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/sess/scrape",
+        json={"success": True, "data": {"content": ""}},
+    )
+    result = client.profiles.scrape("sess", "https://x", cookies="a=b")
+    [request] = httpx_mock.get_requests()
+    assert json.loads(request.content) == {"url": "https://x", "cookies": "a=b"}
+    assert result.proxy is None
 
 
 def test_scrape_rejects_human_actions_before_sending(client):

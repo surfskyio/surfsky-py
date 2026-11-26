@@ -8,6 +8,8 @@ from surfsky import (
     OneTimeStartRequest,
     ProfileStartRequest,
     ProxyGeo,
+    ScrapeResult,
+    ScrapeResultProxy,
     Session,
 )
 from surfsky.transport import dump
@@ -48,6 +50,13 @@ def test_anti_captcha_on_both_start_requests():
 def test_string_proxy_passthrough():
     req = OneTimeStartRequest(proxy="socks5://user:pass@host:1080")
     assert dump(req) == {"proxy": "socks5://user:pass@host:1080"}
+
+
+def test_scrape_result_proxy_parses_values_the_sdk_does_not_know():
+    raw = {"proxy": {"type": "isp", "pool": "middleeast"}}
+    assert ScrapeResult.model_validate(raw).proxy == ScrapeResultProxy(
+        type="isp", pool="middleeast"
+    )
 
 
 def test_cookie_camelcase_roundtrip():

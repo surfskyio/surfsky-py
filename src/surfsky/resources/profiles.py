@@ -20,13 +20,15 @@ from ..types import (
     ProfileCreateRequest,
     ProfileOrdering,
     ProfileRef,
+    ProfileScrapeRequest,
     ProfileStartRequest,
     ProfileSummary,
     ProfileUpdateRequest,
     ProxyLike,
     ScrapeAction,
+    ScrapeBase,
     ScrapeFormat,
-    ScrapeRequest,
+    ScrapeProxy,
     ScrapeResource,
     ScrapeResult,
     ScreenshotOptions,
@@ -60,12 +62,11 @@ class ProfileUpdate(TypedDict, total=False):
     storage_options: StorageOptions | None
 
 
-class ScrapeOptions(TypedDict, total=False):
+class ScrapeBaseOptions(TypedDict, total=False):
     formats: list[ScrapeFormat] | None
     only_main_content: bool | None
     screenshot: bool | None
     screenshot_options: ScreenshotOptions | None
-    cookies: str | list[dict[str, Any]] | None
     wait: float | None
     wait_until: WaitUntil | None
     wait_for: str | None
@@ -73,6 +74,16 @@ class ScrapeOptions(TypedDict, total=False):
     auto_captcha_solve: bool | None
     actions: list[ScrapeAction] | None
     block_resources: list[ScrapeResource] | None
+
+
+class ScrapeOptions(ScrapeBaseOptions, total=False):
+    proxy: ScrapeProxy | None
+    retry: bool | None
+    new_browser: bool | None
+
+
+class ProfileScrapeOptions(ScrapeBaseOptions, total=False):
+    cookies: str | list[dict[str, Any]] | None
 
 
 # the server gives a scrape up to 120s
@@ -205,8 +216,7 @@ def import_cookies(
     )
 
 
-def scrape(session: Session | str | None, request: ScrapeRequest) -> Spec[ScrapeResult]:
-    # no session: POST /scrape, served by the cloud's pre-started browsers
+def scrape(session: Session | str | None, request: ScrapeBase) -> Spec[ScrapeResult]:
     path = "/scrape" if session is None else f"/profiles/{session_uuid(session)}/scrape"
     return Spec(
         "POST",
@@ -310,9 +320,9 @@ class Profiles:
         self.client.call(import_cookies(uuid, cookies))
 
     def scrape(
-        self, session: Session | str, url: str, **options: Unpack[ScrapeOptions]
+        self, session: Session | str, url: str, **options: Unpack[ProfileScrapeOptions]
     ) -> ScrapeResult:
-        return self.client.call(scrape(session, ScrapeRequest(url=url, **options)))
+        return self.client.call(scrape(session, ProfileScrapeRequest(url=url, **options)))
 
 
 class AsyncProfiles:
@@ -411,6 +421,7 @@ class AsyncProfiles:
         await self.client.call(import_cookies(uuid, cookies))
 
     async def scrape(
-        self, session: Session | str, url: str, **options: Unpack[ScrapeOptions]
+        self, session: Session | str, url: str, **options: Unpack[ProfileScrapeOptions]
     ) -> ScrapeResult:
-        return await self.client.call(scrape(session, ScrapeRequest(url=url, **options)))
+        request = ProfileScrapeRequest(url=url, **options)
+        return await self.client.call(scrape(session, request))

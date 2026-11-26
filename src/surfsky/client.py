@@ -150,7 +150,6 @@ class Surfsky:
         )
 
     def scrape(self, url: str, **options: Unpack[ScrapeOptions]) -> ScrapeResult:
-        """One page from the cloud's pre-started browsers: no session to start or stop."""
         return self.call(scrape(None, ScrapeRequest(url=url, **options)))
 
     @contextmanager
@@ -283,7 +282,6 @@ class AsyncSurfsky:
         )
 
     async def scrape(self, url: str, **options: Unpack[ScrapeOptions]) -> ScrapeResult:
-        """One page from the cloud's pre-started browsers: no session to start or stop."""
         return await self.call(scrape(None, ScrapeRequest(url=url, **options)))
 
     @asynccontextmanager

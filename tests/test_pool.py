@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from conftest import both_ways, cancelled_after, session_endpoints
+from conftest import PostsViaSend, both_ways, cancelled_after, session_endpoints
 from surfsky.browser import Browser, CapturedResponse, Page
 from surfsky.browser.pool import BrowserPool, StopRun
 from surfsky.types import Session
@@ -698,6 +698,48 @@ async def test_a_browser_cancelled_while_it_connects_is_still_stopped(
             assert pool._owned == 0
     paths = [r.url.path for r in httpx_mock.get_requests()]
     assert paths == ["/profiles/one_time", "/profiles/s9/stop"]
+
+
+async def test_a_browser_whose_start_tab_fails_its_setup_is_stopped_not_leased(
+    httpx_mock, monkeypatch
+):
+    from surfsky import AsyncSurfsky
+
+    class StartTabRejectsSetup(PostsViaSend):
+        connected = True
+
+        def __init__(self, ws, **kwargs) -> None:
+            self.handlers: dict = {}
+
+        def on(self, event, handler) -> None:
+            self.handlers[event] = handler
+
+        async def start(self) -> None:
+            return None
+
+        async def stop(self) -> None:
+            self.connected = False
+
+        async def send(self, method, params=None, session_id=None):
+            if method == "Target.setAutoAttach":
+                info = {"type": "page", "targetId": "T", "url": "chrome://newtab/"}
+                self.handlers["Target.attachedToTarget"](
+                    {"sessionId": "S", "targetInfo": info}, None
+                )
+            if method == "Page.enable":
+                raise RuntimeError("Page.enable rejected")
+            return {}
+
+    monkeypatch.setattr("surfsky.browser.browser.CDPClient", StartTabRejectsSetup)
+    session_endpoints(httpx_mock)
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as client:
+        async with client.browsers(concurrency=1) as pool:
+            with pytest.raises(RuntimeError, match="Page.enable rejected"):
+                async with pool.lease():  # pragma: no cover
+                    pass
+            assert pool._owned == 0 and pool._idle == []
+            paths = [r.url.path for r in httpx_mock.get_requests()]
+            assert paths == ["/profiles/one_time", "/profiles/s9/stop"]
 
 
 async def test_a_cancelled_start_does_not_leave_phantom_capacity(monkeypatch):

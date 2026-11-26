@@ -203,10 +203,16 @@ class Page(Actions):
     def closed(self) -> bool:
         return self._closed
 
-    async def send(self, method: str, params: dict[str, Any] | None = None) -> Any:
+    async def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Any:
         self._require_open()
         await self._wait_ready()
-        return await self._send(method, params)
+        return await self._send(method, params, timeout=timeout)
 
     def _require_open(self) -> None:
         if self._closed:
@@ -648,7 +654,10 @@ class Page(Actions):
             if top < 0 or bottom > state["viewport"]:
                 await self.scroll(delta_y=middle - state["viewport"] / 2)
             elif row and (row["y"] < top or row["y"] + row["height"] > bottom):
-                await self.mouse.move(box["x"] + box["width"] / 2, middle)
+                await self.mouse.move(
+                    box["x"] + box["width"] * random.uniform(0.3, 0.7),
+                    top + box["height"] * random.uniform(0.3, 0.7),
+                )
                 await self.scroll(delta_y=row["y"] + row["height"] / 2 - middle)
             else:
                 break
