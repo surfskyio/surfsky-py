@@ -76,8 +76,7 @@ def validate_proxy(proxy: ProxyInput | None) -> None:
     if proxy is None or isinstance(proxy, ProxyLike | ProxySource) or callable(proxy):
         return
     raise TypeError(
-        "proxy must be a URL, a SharedProxy/PremiumProxy/ProxyGeo selector, a "
-        "ProxySource or a zero-argument callable"
+        "proxy must be a URL, a Proxy, a ProxySource or a zero-argument callable"
     )
 
 

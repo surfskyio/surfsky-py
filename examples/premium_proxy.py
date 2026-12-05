@@ -1,4 +1,4 @@
-"""Premium proxies: 100M+ residential and mobile IPs, checked before use.
+"""Residential and mobile proxies: 100M+ IPs, checked before use.
 
 Targeting is by country, region, city or ASN, by coordinates, or a regional
 pool. ``session_minutes``, ``keep_ip``, ``unique_ip`` and ``keep_asn`` set
@@ -10,7 +10,7 @@ how long the IP lasts and when it may change.
 
 import asyncio
 
-from surfsky import AsyncSurfsky, PremiumProxy
+from surfsky import AsyncSurfsky, Proxy
 
 COUNTRY, REGION = "us", "california"
 
@@ -21,11 +21,11 @@ async def main() -> None:
         # regions = await client.proxies.regions(COUNTRY)
         cities = await client.proxies.cities(COUNTRY, REGION)
 
-        proxy = PremiumProxy(
+        proxy = Proxy(
+            type="residential",  # or mobile
             country=COUNTRY,
             region=REGION,
             city=cities[0].code if cities else None,
-            type="residential",  # residential or mobile
             session_minutes=10,
             keep_ip=True,
         )

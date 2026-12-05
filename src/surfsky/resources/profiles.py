@@ -24,11 +24,11 @@ from ..types import (
     ProfileStartRequest,
     ProfileSummary,
     ProfileUpdateRequest,
+    Proxy,
     ProxyLike,
     ScrapeAction,
     ScrapeBase,
     ScrapeFormat,
-    ScrapeProxy,
     ScrapeResource,
     ScrapeResult,
     ScreenshotOptions,
@@ -77,7 +77,7 @@ class ScrapeBaseOptions(TypedDict, total=False):
 
 
 class ScrapeOptions(ScrapeBaseOptions, total=False):
-    proxy: ScrapeProxy | None
+    proxy: Proxy | None
     retry: bool | None
     new_browser: bool | None
 

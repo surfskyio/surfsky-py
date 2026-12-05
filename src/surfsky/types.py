@@ -1,6 +1,13 @@
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 OS = Literal["win", "mac", "android"]
@@ -9,8 +16,7 @@ DeviceType = Literal["phone", "tablet"]
 WaitUntil = Literal["domcontentloaded", "load", "networkidle", "commit"]
 ScrapeFormat = Literal["html", "raw_html", "markdown", "links", "screenshot", "cookies"]
 ScrapeResource = Literal["image", "media", "font", "stylesheet"]
-ProxyType = Literal["residential", "mobile"]
-ScrapeProxyType = Literal["datacenter", "residential", "mobile"]
+ProxyType = Literal["datacenter", "residential", "mobile"]
 RegionalPool = Literal[
     "western",
     "europe",
@@ -113,7 +119,8 @@ class AntiCaptcha(Request):
     external_providers_initially_enabled: bool | None = None
 
 
-class ProxyLocation(Request):
+class Proxy(Request):
+    type: ProxyType | None = None  # left out: the service chooses
     country: str | None = None
     region: str | None = None
     city: str | None = None
@@ -121,9 +128,18 @@ class ProxyLocation(Request):
     asn: int | None = Field(default=None, ge=1, le=4294967295)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lon: float | None = Field(default=None, ge=-180, le=180)
+    session_minutes: int | None = Field(default=None, ge=1, le=10080)
+    unique_ip: bool | None = None
+    keep_asn: bool | None = None
+    keep_ip: bool | None = None
 
     @model_validator(mode="after")
     def check_targeting(self) -> Self:
+        location = (self.region, self.city, self.pool, self.asn, self.lat, self.lon)
+        session = (self.session_minutes, self.unique_ip, self.keep_asn, self.keep_ip)
+        located = any(value is not None for value in location)
+        if self.type == "datacenter" and (located or any(session)):
+            raise ValueError("datacenter proxies take 'country' only")
         gps = self.lat is not None or self.lon is not None
         geo = bool(self.country or self.region or self.city or self.asn)
         if sum([bool(self.pool), gps, geo]) > 1:
@@ -142,27 +158,25 @@ class ProxyLocation(Request):
         return self
 
 
-class ProxyTargeting(ProxyLocation):
-    type: ProxyType | None = None
-    session_minutes: int | None = Field(default=None, ge=1, le=10080)
-    unique_ip: bool | None = None
-    keep_asn: bool | None = None
-    keep_ip: bool | None = None
+ProxyLike = str | Proxy
 
 
-class ProxyGeo(ProxyTargeting): ...
+def start_proxy(proxy: ProxyLike) -> str | dict[str, Any]:
+    # the browser start's words; goes when the API takes the three kinds there too
+    if isinstance(proxy, str):
+        return proxy
+    fields = proxy.model_dump(exclude_none=True, exclude={"type"})
+    if proxy.type == "datacenter":
+        return {
+            "tier": "shared",
+            **proxy.model_dump(exclude_none=True, include={"country"}),
+        }
+    if proxy.type:
+        return {"tier": "premium", "type": proxy.type, **fields}
+    return fields
 
 
-class PremiumProxy(ProxyTargeting):
-    tier: Literal["premium"] = "premium"
-
-
-class SharedProxy(Request):
-    tier: Literal["shared"] = "shared"
-    country: str | None = None
-
-
-ProxyLike = str | SharedProxy | PremiumProxy | ProxyGeo
+StartProxy = Annotated[ProxyLike, PlainSerializer(start_proxy)]
 
 
 class DomainRoute(Request):
@@ -185,7 +199,7 @@ class StorageOptions(Model):
 
 class OneTimeStartRequest(Request):
     fingerprint: Fingerprint | None = None
-    proxy: ProxyLike | None = None
+    proxy: StartProxy | None = None
     browser_settings: BrowserSettings | None = None
     anti_captcha: AntiCaptcha | None = None
     enable_chromedriver: bool | None = None
@@ -199,13 +213,13 @@ class ProfileCreateRequest(Request):
     title: str
     fingerprint: Fingerprint
     description: str | None = None
-    proxy: ProxyLike | None = None
+    proxy: StartProxy | None = None
     cookies: str | list[dict[str, Any]] | None = None
     storage_options: StorageOptions | None = None
 
 
 class ProfileStartRequest(Request):
-    proxy: ProxyLike | None = None
+    proxy: StartProxy | None = None
     browser_settings: BrowserSettings | None = None
     anti_captcha: AntiCaptcha | None = None
     enable_chromedriver: bool | None = None
@@ -217,7 +231,7 @@ class ProfileStartRequest(Request):
 class ProfileUpdateRequest(Request):
     title: str | None = None
     description: str | None = None
-    proxy: ProxyLike | None = None
+    proxy: StartProxy | None = None
     fingerprint: Fingerprint | None = None
     storage_options: StorageOptions | None = None
 
@@ -266,10 +280,6 @@ ScrapeAction = Annotated[
 ]
 
 
-class ScrapeProxy(ProxyLocation):
-    type: ScrapeProxyType | None = None
-
-
 class ScrapeBase(Request):
     url: str
     formats: list[ScrapeFormat] | None = None
@@ -286,9 +296,21 @@ class ScrapeBase(Request):
 
 
 class ScrapeRequest(ScrapeBase):
-    proxy: ScrapeProxy | None = None
+    proxy: Proxy | None = None
     retry: bool | None = None
     new_browser: bool | None = None
+
+    @model_validator(mode="after")
+    def check_proxy(self) -> Self:
+        if self.proxy is None:
+            return self
+        session = ("session_minutes", "unique_ip", "keep_asn", "keep_ip")
+        for name in session:
+            if getattr(self.proxy, name):
+                raise ValueError(f"{name} applies to a browser start only")
+        # /scrape refuses these keys even when false
+        self.proxy = self.proxy.model_copy(update=dict.fromkeys(session))
+        return self
 
 
 class ProfileScrapeRequest(ScrapeBase):
@@ -394,7 +416,7 @@ class ChallengeResult(Model):
 
 
 class ScrapeResultProxy(Model):
-    type: ScrapeProxyType | str
+    type: ProxyType | str
     country: str | None = None
     region: str | None = None
     city: str | None = None
@@ -530,7 +552,6 @@ __all__ = [
     "ScrapeFormat",
     "ScrapeResource",
     "ProxyType",
-    "ScrapeProxyType",
     "RegionalPool",
     "ExportFormat",
     "ProfileOrdering",
@@ -544,9 +565,7 @@ __all__ = [
     "Fingerprint",
     "BrowserSettings",
     "AntiCaptcha",
-    "ProxyGeo",
-    "SharedProxy",
-    "PremiumProxy",
+    "Proxy",
     "ProxyLike",
     "DomainRoute",
     "StorageOptions",
@@ -562,7 +581,6 @@ __all__ = [
     "WaitAction",
     "SolveAction",
     "ScrapeAction",
-    "ScrapeProxy",
     "ScrapeRequest",
     "ProfileScrapeRequest",
     "InspectorPage",

@@ -10,7 +10,7 @@ from surfsky import (
     BadRequestError,
     ClickAction,
     Fingerprint,
-    ScrapeProxy,
+    Proxy,
     ScrapeResultProxy,
     ScreenshotOptions,
     WaitAction,
@@ -174,10 +174,10 @@ def test_scrape_sends_proxy_retry_and_browser_choice(httpx_mock, client):
         }},
     )
     result = client.scrape(
-        "https://x", proxy=ScrapeProxy(type="residential", country="DE"),
+        "https://x", proxy=Proxy(type="residential", country="DE"),
         retry=False,
     )
-    client.scrape("https://x", proxy=ScrapeProxy(country="DE"), new_browser=True)
+    client.scrape("https://x", proxy=Proxy(country="DE"), new_browser=True)
     assert result.proxy == ScrapeResultProxy(type="residential", country="DE")
     kept, fresh = (json.loads(r.content) for r in httpx_mock.get_requests())
     assert kept == {
@@ -187,33 +187,45 @@ def test_scrape_sends_proxy_retry_and_browser_choice(httpx_mock, client):
     assert fresh == {"url": "https://x", "proxy": {"country": "DE"}, "new_browser": True}
 
 
-def test_scrape_sends_the_proxy_location(httpx_mock, client):
+def test_scrape_sends_the_proxy_as_it_is(httpx_mock, client):
     httpx_mock.add_response(
         method="POST", url="https://api.test/scrape", is_reusable=True,
         json={"success": True, "data": {"content": ""}},
     )
     located = {"country": "US", "region": "california", "city": "los angeles", "asn": 7018}
-    client.scrape("https://x", proxy=ScrapeProxy(type="residential", **located))
-    client.scrape("https://x", proxy=ScrapeProxy(pool="westeurope"))
-    client.scrape("https://x", proxy=ScrapeProxy(type="mobile", lat=48.85, lon=2.35))
+    client.scrape("https://x", proxy=Proxy(type="datacenter", country="DE"))
+    client.scrape("https://x", proxy=Proxy(type="residential", **located))
+    client.scrape("https://x", proxy=Proxy(pool="westeurope"))
+    client.scrape("https://x", proxy=Proxy(type="mobile", lat=48.85, lon=2.35))
+    client.scrape("https://x", proxy=Proxy(type="datacenter", country="DE", keep_ip=False))
+    client.scrape("https://x", proxy=Proxy(country="DE", unique_ip=False, keep_asn=False))
     bodies = [json.loads(r.content)["proxy"] for r in httpx_mock.get_requests()]
     assert bodies == [
+        {"type": "datacenter", "country": "DE"},
         {"type": "residential", **located},
         {"pool": "westeurope"},
         {"type": "mobile", "lat": 48.85, "lon": 2.35},
+        {"type": "datacenter", "country": "DE"},
+        {"country": "DE"},
     ]
 
 
-def test_scrape_proxy_refuses_a_session_proxy_field():
-    with pytest.raises(ValidationError, match="session_minutes"):
-        ScrapeProxy(country="US", session_minutes=10)
+@pytest.mark.parametrize(
+    "option",
+    [{"session_minutes": 10}, {"unique_ip": True}, {"keep_asn": True}, {"keep_ip": True}],
+)
+def test_scrape_refuses_a_proxy_session_option(httpx_mock, client, option):
+    name = next(iter(option))
+    with pytest.raises(ValidationError, match=f"{name} applies to a browser start only"):
+        client.scrape("https://x", proxy=Proxy(type="residential", country="US", **option))
+    assert httpx_mock.get_requests() == []
 
 
 def test_cookies_go_only_to_a_scrape_in_your_own_session(httpx_mock, client):
     with pytest.raises(ValidationError, match="cookies"):
         client.scrape("https://x", cookies="a=b")
     for option in (
-        {"proxy": ScrapeProxy(type="mobile")},
+        {"proxy": Proxy(type="mobile")},
         {"retry": False},
         {"new_browser": True},
     ):
@@ -543,15 +555,28 @@ def test_one_time_sessions_can_carry_cookies(httpx_mock, client):
 
 
 def test_update_resolves_a_proxy_selector_before_sending(httpx_mock, client):
-    from surfsky import SharedProxy
-
     httpx_mock.add_response(
         method="PATCH", url="https://api.test/profiles/p1",
         json={"success": True, "data": {"uuid": "p1", "title": "t"}},
     )
-    client.profiles.update("p1", proxy=SharedProxy(country="us"))
+    client.profiles.update("p1", proxy=Proxy(type="datacenter", country="us"))
     body = json.loads(httpx_mock.get_requests()[0].content)
     assert body == {"proxy": {"tier": "shared", "country": "us"}}
+
+
+def test_create_saves_the_proxy_in_the_start_words(httpx_mock, client):
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles",
+        json={"success": True, "data": {"uuid": "p1"}},
+    )
+    client.profiles.create(
+        title="t", fingerprint=Fingerprint(os="win"),
+        proxy=Proxy(type="residential", country="us", keep_ip=True),
+    )
+    body = json.loads(httpx_mock.get_requests()[0].content)
+    assert body["proxy"] == {
+        "tier": "premium", "type": "residential", "country": "us", "keep_ip": True,
+    }
 
 
 def test_a_persistent_profile_start_rejects_cookies(client):

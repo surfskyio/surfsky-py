@@ -48,12 +48,12 @@ the same methods as coroutines, plus the browser layer below.
 ```python
 import asyncio
 
-from surfsky import AsyncSurfsky, PremiumProxy
+from surfsky import AsyncSurfsky, Proxy
 
 
 async def main():
     async with AsyncSurfsky() as client:
-        async with client.browser(proxy=PremiumProxy(country="us")) as browser:
+        async with client.browser(proxy=Proxy(type="datacenter", country="DE")) as browser:
             await browser.goto("https://example.com")
             await browser.click("a")
             print(await browser.title())
@@ -126,6 +126,24 @@ with `browser_settings=BrowserSettings(inactive_kill_timeout=300)`, up to 3600.
 
 ## Profiles and proxies
 
+`proxy` takes a `Proxy` or your own proxy URL. The same `Proxy` goes to a browser
+and to a scrape:
+
+```python
+from surfsky import Proxy
+
+proxy = Proxy(type="datacenter", country="DE")
+async with client.browser(proxy=proxy) as browser:
+    await browser.goto("https://example.com")
+page = await client.scrape("https://example.com", proxy=proxy)
+```
+
+`type` is `datacenter`, `residential` or `mobile`; left out, the service chooses.
+A datacenter proxy takes `country` only. Residential and mobile also take
+`region`, `city` and `asn`, or `pool`, or `lat` with `lon`, and for a browser,
+`session_minutes`, `unique_ip`, `keep_asn` and `keep_ip`. `client.proxies` lists
+locations and quota.
+
 A profile keeps its fingerprint, proxy and cookies between sessions. Inside
 the client context:
 
@@ -135,16 +153,14 @@ from surfsky import Fingerprint
 profile = await client.profiles.create(
     title="account-1",
     fingerprint=Fingerprint(os="win", os_arch="x86", os_version="11"),
-    proxy=PremiumProxy(country="us"),
+    proxy=Proxy(type="residential", country="us"),
 )
 async with client.browser(profile_uuid=profile.uuid) as browser:
     await browser.goto("https://example.com/login")
 ```
 
-`proxy` takes `PremiumProxy` (residential or mobile IPs, targeted by `country`,
-`region`, `city`), `SharedProxy` for testing, or your own proxy URL.
-`client.proxies` lists locations and quota. `fingerprint` and `cookies` are
-session options for one-time sessions only; a profile has its own.
+`fingerprint` and `cookies` are session options for one-time sessions only; a
+profile has its own.
 
 ## Parallel browsers
 

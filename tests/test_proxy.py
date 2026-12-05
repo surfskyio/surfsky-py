@@ -5,18 +5,16 @@ import pytest
 from surfsky import (
     AsyncSurfsky,
     MonthlySessionLimitError,
-    PremiumProxy,
     PremiumTrafficLimitError,
+    Proxy,
     ProxyCycle,
     ProxyRandom,
     ProxySource,
     ProxyTemplate,
     RateLimitError,
-    SharedProxy,
     SharedTrafficLimitError,
 )
 from surfsky.proxy import aresolve_proxy, resolve_proxy
-from surfsky.types import ProxyGeo
 
 _ONE_TIME = "https://api.test/profiles/one_time"
 
@@ -29,22 +27,66 @@ def _sent_proxy(httpx_mock) -> object:
     return json.loads(httpx_mock.get_requests()[0].content)["proxy"]
 
 
-def test_shared_proxy_on_the_wire(httpx_mock, client):
+@pytest.mark.parametrize(
+    ("proxy", "sent"),
+    [
+        (Proxy(type="datacenter", country="DE"), {"tier": "shared", "country": "DE"}),
+        (Proxy(type="datacenter"), {"tier": "shared"}),
+        (Proxy(type="datacenter", country="DE", keep_ip=False), {"tier": "shared", "country": "DE"}),
+        (
+            Proxy(type="residential", country="us", region="il", city="chicago"),
+            {"tier": "premium", "type": "residential", "country": "us", "region": "il",
+             "city": "chicago"},
+        ),
+        (
+            Proxy(type="mobile", country="us", asn=7018),
+            {"tier": "premium", "type": "mobile", "country": "us", "asn": 7018},
+        ),
+        (
+            Proxy(type="residential", pool="westeurope"),
+            {"tier": "premium", "type": "residential", "pool": "westeurope"},
+        ),
+        (Proxy(country="de"), {"country": "de"}),
+        (Proxy(lat=48.85, lon=2.35), {"lat": 48.85, "lon": 2.35}),
+        (
+            Proxy(type="residential", session_minutes=30),
+            {"tier": "premium", "type": "residential", "session_minutes": 30},
+        ),
+        (
+            Proxy(type="mobile", unique_ip=True),
+            {"tier": "premium", "type": "mobile", "unique_ip": True},
+        ),
+        (
+            Proxy(type="residential", keep_asn=True),
+            {"tier": "premium", "type": "residential", "keep_asn": True},
+        ),
+        (
+            Proxy(type="residential", keep_ip=False),
+            {"tier": "premium", "type": "residential", "keep_ip": False},
+        ),
+        (Proxy(country="us", session_minutes=10), {"country": "us", "session_minutes": 10}),
+        ("socks5://u:p@h:1080", "socks5://u:p@h:1080"),
+    ],
+)
+def test_a_browser_start_sends_the_proxy_in_the_start_words(
+    httpx_mock, client, proxy, sent
+):
     httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
-    client.profiles.start_one_time(proxy=SharedProxy(country="us"))
-    assert _sent_proxy(httpx_mock) == {"tier": "shared", "country": "us"}
+    client.profiles.start_one_time(proxy=proxy)
+    assert _sent_proxy(httpx_mock) == sent
 
 
-def test_shared_proxy_any_country(httpx_mock, client):
-    httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
-    client.profiles.start_one_time(proxy=SharedProxy())
-    assert _sent_proxy(httpx_mock) == {"tier": "shared"}
-
-
-def test_proxy_geo_stays_pool_free(httpx_mock, client):
-    httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
-    client.profiles.start_one_time(proxy=ProxyGeo(country="de"))
-    assert _sent_proxy(httpx_mock) == {"country": "de"}
+@pytest.mark.parametrize(
+    "where",
+    [
+        {"region": "il"}, {"city": "chicago"}, {"asn": 7018}, {"pool": "europe"},
+        {"lat": 1.0, "lon": 2.0}, {"session_minutes": 10}, {"unique_ip": True},
+        {"keep_asn": True}, {"keep_ip": True},
+    ],
+)
+def test_a_datacenter_proxy_takes_country_only(where):
+    with pytest.raises(ValueError, match="datacenter proxies take 'country' only"):
+        Proxy(type="datacenter", **where)
 
 
 def test_cycle_round_robins():
@@ -95,8 +137,8 @@ def test_template_allows_escaped_braces():
 def test_resolve_passes_values_through():
     assert resolve_proxy("http://x:1") == "http://x:1"
     assert resolve_proxy(None) is None
-    shared = SharedProxy()
-    assert resolve_proxy(shared) is shared
+    proxy = Proxy(type="datacenter")
+    assert resolve_proxy(proxy) is proxy
 
 
 def test_resolve_picks_from_source():
@@ -122,18 +164,18 @@ def test_resolve_rejects_async_factory_on_sync_client():
 
 async def test_aresolve_awaits_async_factory():
     async def factory():
-        return SharedProxy(country="de")
+        return Proxy(type="datacenter", country="de")
 
     picked = await aresolve_proxy(factory)
-    assert isinstance(picked, SharedProxy)
+    assert picked == Proxy(type="datacenter", country="de")
 
 
 def test_custom_source_subclass():
     class Fixed(ProxySource):
         def pick(self):
-            return PremiumProxy(country="us")
+            return Proxy(type="residential", country="us")
 
-    assert isinstance(resolve_proxy(Fixed()), PremiumProxy)
+    assert resolve_proxy(Fixed()) == Proxy(type="residential", country="us")
 
 
 def test_start_one_time_accepts_source(httpx_mock, client):
@@ -142,18 +184,25 @@ def test_start_one_time_accepts_source(httpx_mock, client):
     assert _sent_proxy(httpx_mock) == "socks5://u:p@h:1080"
 
 
+@pytest.mark.parametrize("source", [ProxyCycle, ProxyRandom])
+def test_sources_hand_proxy_objects_to_the_start(httpx_mock, client, source):
+    httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
+    client.profiles.start_one_time(proxy=source([Proxy(type="mobile", country="fr")]))
+    assert _sent_proxy(httpx_mock) == {"tier": "premium", "type": "mobile", "country": "fr"}
+
+
 def test_profile_start_accepts_proxy(httpx_mock, client):
     uuid = "a" * 32
     httpx_mock.add_response(
         method="POST", url=f"https://api.test/profiles/{uuid}/start", json=_session_json()
     )
-    client.profiles.start(uuid, proxy=SharedProxy(country="us"))
+    client.profiles.start(uuid, proxy=Proxy(type="datacenter", country="us"))
     assert _sent_proxy(httpx_mock) == {"tier": "shared", "country": "us"}
 
 
 async def test_async_start_accepts_async_factory(httpx_mock):
     async def factory():
-        return SharedProxy()
+        return Proxy(type="datacenter")
 
     httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
     async with AsyncSurfsky(api_token="t", base_url="https://api.test") as aclient:
@@ -224,11 +273,11 @@ def test_shared_stats_reads_the_same_shape(httpx_mock, client):
 @pytest.mark.parametrize(
     ("code", "exc", "proxy"),
     [
-        ("shared_traffic_limit_reached", SharedTrafficLimitError, SharedProxy()),
+        ("shared_traffic_limit_reached", SharedTrafficLimitError, Proxy(type="datacenter")),
         (
             "premium_traffic_limit_reached",
             PremiumTrafficLimitError,
-            PremiumProxy(country="us"),
+            Proxy(type="residential", country="us"),
         ),
         ("monthly_session_limit_reached", MonthlySessionLimitError, None),
         ("parallel_browsers_limit_reached", RateLimitError, None),  # the pool's backpressure
@@ -249,11 +298,9 @@ def test_quota_429_is_typed_and_not_retried(httpx_mock, client, code, exc, proxy
 
 def test_city_without_region_is_rejected_client_side():
     # the server raises "'city' requires 'region'"; catch it before the round trip
-    from surfsky import PremiumProxy
-
     with pytest.raises(ValueError, match="region"):
-        PremiumProxy(country="us", city="chicago")
-    assert PremiumProxy(country="us", region="il", city="chicago").city == "chicago"
+        Proxy(country="us", city="chicago")
+    assert Proxy(country="us", region="il", city="chicago").city == "chicago"
 
 
 def test_more_than_five_extensions_is_rejected_client_side():
@@ -263,45 +310,25 @@ def test_more_than_five_extensions_is_rejected_client_side():
         OneTimeStartRequest(extensions=[f"ext-{i}" for i in range(6)])
 
 
-def test_premium_proxy_carries_the_full_selector():
-    from surfsky import PremiumProxy
-
-    proxy = PremiumProxy(
-        country="us", region="il", city="chicago", type="mobile",
-        asn=7018, session_minutes=30, unique_ip=True, keep_ip=True,
-    )
-    assert proxy.model_dump(exclude_none=True) == {
-        "tier": "premium", "country": "us", "region": "il", "city": "chicago",
-        "type": "mobile", "asn": 7018, "session_minutes": 30,
-        "unique_ip": True, "keep_ip": True,
-    }
-
-
 def test_regional_pool_and_gps_targeting():
-    from surfsky import ProxyGeo
-
-    assert ProxyGeo(pool="westeurope").pool == "westeurope"
-    assert ProxyGeo(lat=48.85, lon=2.35).lat == 48.85
+    assert Proxy(pool="westeurope").pool == "westeurope"
+    assert Proxy(lat=48.85, lon=2.35).lat == 48.85
 
 
 def test_the_three_targeting_modes_are_exclusive():
-    from surfsky import ProxyGeo
-
     with pytest.raises(ValueError, match="targeting modes"):
-        ProxyGeo(pool="asia", country="jp")
+        Proxy(pool="asia", country="jp")
     with pytest.raises(ValueError, match="targeting modes"):
-        ProxyGeo(lat=1.0, lon=2.0, country="jp")
+        Proxy(lat=1.0, lon=2.0, country="jp")
 
 
 def test_partial_targeting_is_rejected():
-    from surfsky import PremiumProxy, ProxyGeo
-
     with pytest.raises(ValueError, match="lat.*lon|lon.*lat"):
-        ProxyGeo(lat=48.85)
+        Proxy(lat=48.85)
     with pytest.raises(ValueError, match="country"):
-        PremiumProxy(region="il")
+        Proxy(type="residential", region="il")
     with pytest.raises(ValueError, match="country"):
-        ProxyGeo(asn=7018)
+        Proxy(asn=7018)
 
 
 def test_the_geo_catalogue_narrows_country_to_region_to_city(httpx_mock, client):

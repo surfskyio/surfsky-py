@@ -10,7 +10,7 @@ died midway can just be repeated. They are deleted once every account is done.
 
 import asyncio
 
-from surfsky import AsyncSurfsky, Browser, Fingerprint, ProxyGeo, StorageOptions
+from surfsky import AsyncSurfsky, Browser, Fingerprint, Proxy, StorageOptions
 
 PREFIX = "demo-account-"
 LOGIN = "https://the-internet.herokuapp.com/login"
@@ -37,7 +37,7 @@ async def ensure_profiles(client: AsyncSurfsky) -> dict[str, str]:
             created = await client.profiles.create(
                 title=PREFIX + name,
                 fingerprint=fingerprint,
-                proxy=ProxyGeo(country=country),  # premium if the account has it, else shared
+                proxy=Proxy(country=country),  # no type: the service chooses
                 storage_options=StorageOptions(cookies=True, localstorage=True),
             )
             profiles[name] = created.uuid

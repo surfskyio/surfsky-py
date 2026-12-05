@@ -137,7 +137,7 @@ async def test_retire_and_stop_run_travel_the_whole_stack(httpx_mock, cdp):
 
 
 async def test_session_options_reach_the_wire_through_the_pool(httpx_mock, cdp):
-    from surfsky import SharedProxy
+    from surfsky import Proxy
 
     _session_endpoints(httpx_mock, count=1)
 
@@ -145,7 +145,7 @@ async def test_session_options_reach_the_wire_through_the_pool(httpx_mock, cdp):
         return item
 
     client = AsyncSurfsky(api_token="t", base_url="https://api.test")
-    await client.map(noop, ["x"], concurrency=1, proxy=SharedProxy(country="us"))
+    await client.map(noop, ["x"], concurrency=1, proxy=Proxy(type="datacenter", country="us"))
     await client.aclose()
 
     body = json.loads(

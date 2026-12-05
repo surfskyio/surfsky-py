@@ -23,6 +23,10 @@ Session options: `fingerprint`, `proxy`, `browser_settings`
 (`inactive_kill_timeout`, `cache_enabled`, `cache_key`), `enable_chromedriver`,
 `extensions` (up to 5 uuids), `proxy_blacklist`, `domain_routes`, `cookies`.
 `fingerprint` and `cookies` apply to one-time sessions only.
+`proxy` is your own proxy URL or a `Proxy`: `type` (`datacenter`, `residential` or `mobile`;
+left out, the service chooses), the location (`country`, with optional `region`, `city` and
+`asn`; or `pool`; or `lat` with `lon`) and how long the IP lasts (`session_minutes`,
+`unique_ip`, `keep_asn`, `keep_ip`). A datacenter proxy takes `country` only.
 The cloud's `Captcha` CDP domain solves through `send` with no setup.
 `Captcha.solve` (`{"type": "datadome_click", "timeout": 60000}`) solves the captcha on
 the page; `Captcha.autoSolve` before navigating solves the captchas its `types` names
@@ -53,10 +57,9 @@ images, media and fonts unless a screenshot is requested, and unblocks them befo
 solved; `[]` blocks nothing). The server gives a scrape 120 seconds.
 
 `client.scrape(url)` runs in a browser shared with your other scrapes or started for it, and also
-takes `proxy` (`ScrapeProxy`: `type` is `datacenter`, `residential` or `mobile`; the location is
-`country` (two letters) with optional `region`, `city` and `asn`, or `pool`, or `lat` with `lon`,
-with the same rules as `PremiumProxy`; a location beyond `country` is served on `residential` or
-`mobile` only; left out, the service chooses), `retry` (default `True`;
+takes `proxy` (the `Proxy` a session takes, without `session_minutes`, `unique_ip`, `keep_asn`
+and `keep_ip`; `country` is two letters; a location beyond `country` is served on `residential`
+or `mobile` only; left out, the service chooses), `retry` (default `True`;
 `False` gives the scrape one try) and `new_browser` (default `False`; `True` runs it in a
 browser of its own).
 `client.profiles.scrape` takes `cookies` instead, set before navigation.
@@ -66,7 +69,7 @@ browser of its own).
 `html`), `raw_html`, `markdown`, `links` (absolute URLs), `screenshot` (base64), `cookies` (the
 jar after the scrape, accepted as `cookies` of a session or of `client.profiles.scrape`).
 After `client.scrape`, `proxy` (`ScrapeResultProxy`) is the proxy that served it, in the
-fields of `ScrapeProxy`: `type` is its kind, and the location fields are the ones the request
+fields of `Proxy`: `type` is its kind, and the location fields are the ones the request
 named; with none named, `residential` and `mobile` have `pool`, the part of the world near the
 region called, and `datacenter` has `type` alone. It is `None` after
 `client.profiles.scrape`. `challenge` is `None` or the
@@ -213,7 +216,7 @@ Same on both clients.
 | Namespace             | Methods                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `client.profiles`     | `start_one_time(**options)`, `start(uuid, **options)`, `stop(session)`, `stop_all()`, `list_active()`, `create(title=, fingerprint=, description=, proxy=, cookies=, storage_options=)`, `get(uuid)`, `update(uuid, **fields)`, `delete(uuid)`, `delete_many(uuids)`, `list_page(page=, page_len=, ordering=)`, `iter_all(page_len=100, ordering="created")`, `export_cookies(uuid, export_format="json")`, `import_cookies(uuid, cookies)`, `scrape(session, url, **options)` |
-| `client.proxies`      | `countries()`, `regions(country)`, `cities(country, region)`, `quota()`, `premium_stats()`, `shared_countries()`, `shared_quota()`, `shared_stats()`. The first four need a premium provider on the account.                                                                                                                                                                                                                                                                   |
+| `client.proxies`      | `countries()`, `regions(country)`, `cities(country, region)`, `quota()`, `premium_stats()`, `shared_countries()`, `shared_quota()`, `shared_stats()`. `quota()` and `premium_stats()` count residential and mobile traffic, the `shared_*` ones datacenter; the first four need residential and mobile proxies on the account.                                                                                                                                                 |
 | `client.fingerprints` | `renderers(os, os_arch)`, `screens(os, os_arch)`, `device_models(os=, os_arch=, os_version=, device_type=)`                                                                                                                                                                                                                                                                                                                                                                    |
 | `client.extensions`   | `upload(file, name)` (path, bytes or stream, zip up to 100 MB), `list_all()`, `get(uuid)`, `update(uuid, name=)`, `delete(uuid)`                                                                                                                                                                                                                                                                                                                                               |
 | `client.account`      | `browser_limits()`, `max_browsers()`, `region()`                                                                                                                                                                                                                                                                                                                                                                                                                               |

@@ -7,7 +7,7 @@ from surfsky import (
     Fingerprint,
     OneTimeStartRequest,
     ProfileStartRequest,
-    ProxyGeo,
+    Proxy,
     ScrapeResult,
     ScrapeResultProxy,
     Session,
@@ -30,7 +30,7 @@ def test_fingerprint_serializes_snake_case_dropping_none():
 def test_one_time_request_with_geo_proxy():
     req = OneTimeStartRequest(
         fingerprint=Fingerprint(os="win"),
-        proxy=ProxyGeo(country="us", region="california"),
+        proxy=Proxy(country="us", region="california"),
         browser_settings=BrowserSettings(inactive_kill_timeout=60),
     )
     body = dump(req)
