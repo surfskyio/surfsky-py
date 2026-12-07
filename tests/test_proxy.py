@@ -4,15 +4,18 @@ import pytest
 
 from surfsky import (
     AsyncSurfsky,
+    BadRequestError,
+    ForbiddenError,
     MonthlySessionLimitError,
-    PremiumTrafficLimitError,
     Proxy,
+    ProxyCountryUnavailableError,
     ProxyCycle,
     ProxyRandom,
     ProxySource,
     ProxyTemplate,
+    ProxyTypeUnavailableError,
     RateLimitError,
-    SharedTrafficLimitError,
+    TrafficLimitError,
 )
 from surfsky.proxy import aresolve_proxy, resolve_proxy
 
@@ -30,39 +33,39 @@ def _sent_proxy(httpx_mock) -> object:
 @pytest.mark.parametrize(
     ("proxy", "sent"),
     [
-        (Proxy(type="datacenter", country="DE"), {"tier": "shared", "country": "DE"}),
-        (Proxy(type="datacenter"), {"tier": "shared"}),
-        (Proxy(type="datacenter", country="DE", keep_ip=False), {"tier": "shared", "country": "DE"}),
+        (Proxy(type="datacenter", country="DE"), {"type": "datacenter", "country": "DE"}),
+        (Proxy(type="datacenter"), {"type": "datacenter"}),
+        (Proxy(type="datacenter", country="DE", keep_ip=False), {"type": "datacenter", "country": "DE"}),
         (
             Proxy(type="residential", country="us", region="il", city="chicago"),
-            {"tier": "premium", "type": "residential", "country": "us", "region": "il",
+            {"type": "residential", "country": "us", "region": "il",
              "city": "chicago"},
         ),
         (
             Proxy(type="mobile", country="us", asn=7018),
-            {"tier": "premium", "type": "mobile", "country": "us", "asn": 7018},
+            {"type": "mobile", "country": "us", "asn": 7018},
         ),
         (
             Proxy(type="residential", pool="westeurope"),
-            {"tier": "premium", "type": "residential", "pool": "westeurope"},
+            {"type": "residential", "pool": "westeurope"},
         ),
         (Proxy(country="de"), {"country": "de"}),
         (Proxy(lat=48.85, lon=2.35), {"lat": 48.85, "lon": 2.35}),
         (
             Proxy(type="residential", session_minutes=30),
-            {"tier": "premium", "type": "residential", "session_minutes": 30},
+            {"type": "residential", "session_minutes": 30},
         ),
         (
             Proxy(type="mobile", unique_ip=True),
-            {"tier": "premium", "type": "mobile", "unique_ip": True},
+            {"type": "mobile", "unique_ip": True},
         ),
         (
             Proxy(type="residential", keep_asn=True),
-            {"tier": "premium", "type": "residential", "keep_asn": True},
+            {"type": "residential", "keep_asn": True},
         ),
         (
             Proxy(type="residential", keep_ip=False),
-            {"tier": "premium", "type": "residential", "keep_ip": False},
+            {"type": "residential", "keep_ip": False},
         ),
         (Proxy(country="us", session_minutes=10), {"country": "us", "session_minutes": 10}),
         ("socks5://u:p@h:1080", "socks5://u:p@h:1080"),
@@ -188,7 +191,7 @@ def test_start_one_time_accepts_source(httpx_mock, client):
 def test_sources_hand_proxy_objects_to_the_start(httpx_mock, client, source):
     httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
     client.profiles.start_one_time(proxy=source([Proxy(type="mobile", country="fr")]))
-    assert _sent_proxy(httpx_mock) == {"tier": "premium", "type": "mobile", "country": "fr"}
+    assert _sent_proxy(httpx_mock) == {"type": "mobile", "country": "fr"}
 
 
 def test_profile_start_accepts_proxy(httpx_mock, client):
@@ -197,7 +200,7 @@ def test_profile_start_accepts_proxy(httpx_mock, client):
         method="POST", url=f"https://api.test/profiles/{uuid}/start", json=_session_json()
     )
     client.profiles.start(uuid, proxy=Proxy(type="datacenter", country="us"))
-    assert _sent_proxy(httpx_mock) == {"tier": "shared", "country": "us"}
+    assert _sent_proxy(httpx_mock) == {"type": "datacenter", "country": "us"}
 
 
 async def test_async_start_accepts_async_factory(httpx_mock):
@@ -207,76 +210,77 @@ async def test_async_start_accepts_async_factory(httpx_mock):
     httpx_mock.add_response(method="POST", url=_ONE_TIME, json=_session_json())
     async with AsyncSurfsky(api_token="t", base_url="https://api.test") as aclient:
         await aclient.profiles.start_one_time(proxy=factory)
-    assert _sent_proxy(httpx_mock) == {"tier": "shared"}
+    assert _sent_proxy(httpx_mock) == {"type": "datacenter"}
 
 
-def test_shared_countries(httpx_mock, client):
+def test_datacenter_countries_come_in_the_residential_shape(httpx_mock, client):
     httpx_mock.add_response(
         method="GET",
-        url="https://api.test/proxies/shared/countries",
-        json={"success": True, "data": ["de", "us"]},
+        url="https://api.test/proxies/countries?type=datacenter",
+        json={"success": True, "data": [{"code": "de", "name": "Germany"}]},
     )
-    assert client.proxies.shared_countries() == ["de", "us"]
+    [country] = client.proxies.countries("datacenter")
+    assert (country.code, country.name) == ("de", "Germany")
 
 
-def test_shared_quota(httpx_mock, client):
+def test_traffic_reads_both_kinds(httpx_mock, client):
     httpx_mock.add_response(
         method="GET",
-        url="https://api.test/proxies/shared/quota",
+        url="https://api.test/proxies/traffic",
         json={
             "success": True,
             "data": {
-                "limit_gb": 10,
-                "limit_bytes": 10_000_000_000,
-                "used_bytes": 3_000_000_000,
-                "remaining_bytes": 7_000_000_000,
-                "remaining_gb": 7.0,
-                "reset_time": 1721822400,
+                "datacenter": {
+                    "limit_gb": 5,
+                    "limit_bytes": 5_000_000_000,
+                    "used_bytes": 1_200_000,
+                    "remaining_bytes": 4_998_800_000,
+                    "remaining_gb": 4.9988,
+                    "reset_time": 1796700000,
+                    "24h": {"bytes": 1_200_000, "gb": 0.0012},
+                    "7d": {"bytes": 1_200_000, "gb": 0.0012},
+                    "30d": {"bytes": 1_200_000, "gb": 0.0012},
+                },
+                "residential": {
+                    "24h": {"bytes": 0, "gb": 0.0},
+                    "7d": {"bytes": 52_000_000, "gb": 0.052},
+                    "30d": {"bytes": 910_000_000, "gb": 0.91},
+                },
             },
         },
     )
-    quota = client.proxies.shared_quota()
-    assert quota.remaining_bytes == 7_000_000_000
-    assert quota.reset_time == 1721822400
+    traffic = client.proxies.traffic()
+    assert traffic.datacenter is not None and traffic.residential is not None
+    assert traffic.datacenter.remaining_bytes == 4_998_800_000
+    assert traffic.datacenter.reset_time == 1796700000
+    assert traffic.datacenter.last_24h is not None
+    assert traffic.datacenter.last_24h.size_bytes == 1_200_000
+    assert traffic.residential.last_30d is not None
+    assert traffic.residential.last_30d.gb == 0.91
 
 
-def test_traffic_stats_rename_the_wire_names(httpx_mock, client):
+def test_traffic_of_a_kind_the_plan_lacks_is_none(httpx_mock, client):
     httpx_mock.add_response(
         method="GET",
-        url="https://api.test/proxies/premium/stats",
-        json={
-            "success": True,
-            "data": {
-                "24h": {"bytes": 406891290, "gb": 0.4069},
-                "7d": {"bytes": 421342044, "gb": 0.4213},
-                "30d": {"bytes": 534680504, "gb": 0.5347},
-            },
-        },
+        url="https://api.test/proxies/traffic",
+        json={"success": True, "data": {
+            "datacenter": None,
+            "residential": {"24h": {"bytes": 1024, "gb": 0.0}},
+        }},
     )
-    stats = client.proxies.premium_stats()
-    assert stats.last_24h is not None and stats.last_24h.size_bytes == 406891290
-    assert stats.last_7d is not None and stats.last_7d.gb == 0.4213
-    assert stats.last_30d is not None and stats.last_30d.size_bytes == 534680504
-
-
-def test_shared_stats_reads_the_same_shape(httpx_mock, client):
-    httpx_mock.add_response(
-        method="GET",
-        url="https://api.test/proxies/shared/stats",
-        json={"success": True, "data": {"24h": {"bytes": 1024, "gb": 0.0}}},
-    )
-    stats = client.proxies.shared_stats()
-    assert stats.last_24h is not None and stats.last_24h.size_bytes == 1024
-    assert stats.last_30d is None  # a window the server left out
+    traffic = client.proxies.traffic()
+    assert traffic.datacenter is None
+    assert traffic.residential is not None and traffic.residential.last_7d is None
 
 
 @pytest.mark.parametrize(
     ("code", "exc", "proxy"),
     [
-        ("shared_traffic_limit_reached", SharedTrafficLimitError, Proxy(type="datacenter")),
+        ("traffic_limit_reached", TrafficLimitError, Proxy(type="datacenter")),
+        ("shared_traffic_limit_reached", TrafficLimitError, Proxy(type="datacenter")),
         (
             "premium_traffic_limit_reached",
-            PremiumTrafficLimitError,
+            TrafficLimitError,
             Proxy(type="residential", country="us"),
         ),
         ("monthly_session_limit_reached", MonthlySessionLimitError, None),
@@ -294,6 +298,30 @@ def test_quota_429_is_typed_and_not_retried(httpx_mock, client, code, exc, proxy
         client.profiles.start_one_time(proxy=proxy)
     assert info.value.code == code
     assert len(httpx_mock.get_requests()) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "exc", "parent"),
+    [
+        (403, "proxy_type_unavailable", ProxyTypeUnavailableError, ForbiddenError),
+        (403, "shared_pool_unavailable", ProxyTypeUnavailableError, ForbiddenError),
+        (403, "premium_pool_unavailable", ProxyTypeUnavailableError, ForbiddenError),
+        (400, "proxy_country_unavailable", ProxyCountryUnavailableError, BadRequestError),
+        (400, "shared_pool_country_unavailable", ProxyCountryUnavailableError, BadRequestError),
+    ],
+)
+def test_a_proxy_the_plan_cannot_give_is_typed(
+    httpx_mock, client, status, code, exc, parent
+):
+    httpx_mock.add_response(
+        method="POST",
+        url=_ONE_TIME,
+        status_code=status,
+        json={"success": False, "msg": "No proxy.", "data": None, "code": code},
+    )
+    with pytest.raises(exc) as info:
+        client.profiles.start_one_time(proxy=Proxy(type="datacenter", country="zz"))
+    assert info.value.code == code and isinstance(info.value, parent)
 
 
 def test_city_without_region_is_rejected_client_side():
@@ -333,7 +361,7 @@ def test_partial_targeting_is_rejected():
 
 def test_the_geo_catalogue_narrows_country_to_region_to_city(httpx_mock, client):
     httpx_mock.add_response(
-        method="GET", url="https://api.test/proxies/countries",
+        method="GET", url="https://api.test/proxies/countries?type=residential",
         json={"success": True, "data": [{"code": "us", "name": "United States"}]},
     )
     httpx_mock.add_response(
@@ -365,12 +393,3 @@ def test_the_catalogue_ids_stay_one_path_segment_each(httpx_mock, client):
     assert client.proxies.cities("us", "il/..") == []
     with pytest.raises(ValueError, match="empty"):
         client.proxies.regions("")
-
-
-def test_premium_quota_parses(httpx_mock, client):
-    httpx_mock.add_response(
-        method="GET", url="https://api.test/proxies/quota",
-        json={"success": True, "data": {"remaining_bytes": 5_000_000, "remaining_gb": 0.005}},
-    )
-    quota = client.proxies.quota()
-    assert (quota.remaining_bytes, quota.remaining_gb) == (5_000_000, 0.005)

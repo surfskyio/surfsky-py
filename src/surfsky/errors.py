@@ -73,12 +73,19 @@ class RateLimitError(APIError):
     """429. ``retry_after`` is the server's hint in seconds."""
 
 
-class SharedTrafficLimitError(APIError):
-    """429 with ``shared_traffic_limit_reached``"""
+class TrafficLimitError(APIError):
+    """429 with ``traffic_limit_reached``, or the older ``shared_traffic_limit_reached``
+    and ``premium_traffic_limit_reached``"""
 
 
-class PremiumTrafficLimitError(APIError):
-    """429 with ``premium_traffic_limit_reached``"""
+class ProxyTypeUnavailableError(ForbiddenError):
+    """403 with ``proxy_type_unavailable``, or the older ``shared_pool_unavailable`` and
+    ``premium_pool_unavailable``: the plan has no proxies of that type"""
+
+
+class ProxyCountryUnavailableError(BadRequestError):
+    """400 with ``proxy_country_unavailable``, or the older
+    ``shared_pool_country_unavailable``"""
 
 
 class MonthlySessionLimitError(APIError):

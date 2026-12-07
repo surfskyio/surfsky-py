@@ -31,10 +31,11 @@ from .errors import (
     MonthlySessionLimitError,
     NotFoundError,
     PaymentRequiredError,
-    PremiumTrafficLimitError,
+    ProxyCountryUnavailableError,
+    ProxyTypeUnavailableError,
     RateLimitError,
     ServerError,
-    SharedTrafficLimitError,
+    TrafficLimitError,
 )
 
 logger = logging.getLogger("surfsky")
@@ -55,9 +56,18 @@ STATUS_ERRORS: dict[int, type[APIError]] = {
 
 # 429s with these codes are exhausted quotas, not rate limits: never retried
 QUOTA_ERRORS: dict[str, type[APIError]] = {
-    "shared_traffic_limit_reached": SharedTrafficLimitError,
-    "premium_traffic_limit_reached": PremiumTrafficLimitError,
+    "traffic_limit_reached": TrafficLimitError,
+    "shared_traffic_limit_reached": TrafficLimitError,
+    "premium_traffic_limit_reached": TrafficLimitError,
     "monthly_session_limit_reached": MonthlySessionLimitError,
+}
+# the server's second proxy-kinds release drops the shared_* and premium_* codes
+PROXY_ERRORS: dict[str, type[APIError]] = {
+    "proxy_type_unavailable": ProxyTypeUnavailableError,
+    "shared_pool_unavailable": ProxyTypeUnavailableError,
+    "premium_pool_unavailable": ProxyTypeUnavailableError,
+    "proxy_country_unavailable": ProxyCountryUnavailableError,
+    "shared_pool_country_unavailable": ProxyCountryUnavailableError,
 }
 # The plan's parallel-browser cap: a 429 the pool treats as backpressure
 PLAN_FULL = "parallel_browsers_limit_reached"
@@ -319,10 +329,11 @@ def api_error(response: httpx.Response, body: Any) -> APIError:
     message = f"{request.method} {request.url.path}: {message}"
     error = STATUS_ERRORS.get(status, ServerError if status >= 500 else APIError)
     retry_after = None
+    code = body.get("code") if isinstance(body, dict) else None
+    error = PROXY_ERRORS.get(code, error)
     if status == 422 and token_rejected(body):
         error = AuthenticationError
     if status == 429:
-        code = body.get("code") if isinstance(body, dict) else None
         error = QUOTA_ERRORS.get(code, RateLimitError)
         if error is RateLimitError:
             retry_after = retry_after_seconds(response)

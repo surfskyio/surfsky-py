@@ -162,18 +162,11 @@ ProxyLike = str | Proxy
 
 
 def start_proxy(proxy: ProxyLike) -> str | dict[str, Any]:
-    # the browser start's words; goes when the API takes the three kinds there too
     if isinstance(proxy, str):
         return proxy
-    fields = proxy.model_dump(exclude_none=True, exclude={"type"})
     if proxy.type == "datacenter":
-        return {
-            "tier": "shared",
-            **proxy.model_dump(exclude_none=True, include={"country"}),
-        }
-    if proxy.type:
-        return {"tier": "premium", "type": proxy.type, **fields}
-    return fields
+        return proxy.model_dump(exclude_none=True, include={"type", "country"})
+    return proxy.model_dump(exclude_none=True)
 
 
 StartProxy = Annotated[ProxyLike, PlainSerializer(start_proxy)]
@@ -476,22 +469,6 @@ class ProxyCity(Model):
     country_code: str | None = None
 
 
-class ProxyQuota(Model):
-    remaining_bytes: int | None = None
-    remaining_gb: float | None = None
-
-
-class SharedProxyQuota(Model):
-    """``-1`` means unlimited."""
-
-    limit_gb: float | None = None
-    limit_bytes: int | None = None
-    used_bytes: int | None = None
-    remaining_bytes: int | None = None
-    remaining_gb: float | None = None
-    reset_time: int | None = None
-
-
 class TrafficVolume(Model):
     size_bytes: int | None = Field(default=None, alias="bytes")
     gb: float | None = None
@@ -501,6 +478,24 @@ class TrafficStats(Model):
     last_24h: TrafficVolume | None = Field(default=None, alias="24h")
     last_7d: TrafficVolume | None = Field(default=None, alias="7d")
     last_30d: TrafficVolume | None = Field(default=None, alias="30d")
+
+
+class DatacenterTraffic(TrafficStats):
+    """``-1`` in the limit and remaining fields means unlimited."""
+
+    limit_gb: float | None = None
+    limit_bytes: int | None = None
+    used_bytes: int | None = None
+    remaining_bytes: int | None = None
+    remaining_gb: float | None = None
+    reset_time: int | None = None
+
+
+class ProxyTraffic(Model):
+    """A kind the plan lacks is ``None``; residential counts mobile traffic too."""
+
+    datacenter: DatacenterTraffic | None = None
+    residential: TrafficStats | None = None
 
 
 class Renderer(Model):
@@ -601,10 +596,10 @@ __all__ = [
     "ProxyCountry",
     "ProxyRegion",
     "ProxyCity",
-    "ProxyQuota",
-    "SharedProxyQuota",
     "TrafficVolume",
     "TrafficStats",
+    "DatacenterTraffic",
+    "ProxyTraffic",
     "Renderer",
     "Screen",
     "DeviceModel",

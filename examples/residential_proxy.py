@@ -5,7 +5,7 @@ pool. ``session_minutes``, ``keep_ip``, ``unique_ip`` and ``keep_asn`` set
 how long the IP lasts and when it may change.
 
     export SURFSKY_API_TOKEN=... SURFSKY_API_BASE_URL=...
-    uv run python examples/premium_proxy.py
+    uv run python examples/residential_proxy.py
 """
 
 import asyncio

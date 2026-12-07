@@ -151,4 +151,4 @@ async def test_session_options_reach_the_wire_through_the_pool(httpx_mock, cdp):
     body = json.loads(
         next(r for r in httpx_mock.get_requests() if r.url.path.endswith("/one_time")).content
     )
-    assert body["proxy"] == {"tier": "shared", "country": "us"}
+    assert body["proxy"] == {"type": "datacenter", "country": "us"}

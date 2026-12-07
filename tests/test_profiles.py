@@ -561,7 +561,7 @@ def test_update_resolves_a_proxy_selector_before_sending(httpx_mock, client):
     )
     client.profiles.update("p1", proxy=Proxy(type="datacenter", country="us"))
     body = json.loads(httpx_mock.get_requests()[0].content)
-    assert body == {"proxy": {"tier": "shared", "country": "us"}}
+    assert body == {"proxy": {"type": "datacenter", "country": "us"}}
 
 
 def test_create_saves_the_proxy_in_the_start_words(httpx_mock, client):
@@ -575,7 +575,7 @@ def test_create_saves_the_proxy_in_the_start_words(httpx_mock, client):
     )
     body = json.loads(httpx_mock.get_requests()[0].content)
     assert body["proxy"] == {
-        "tier": "premium", "type": "residential", "country": "us", "keep_ip": True,
+        "type": "residential", "country": "us", "keep_ip": True,
     }
 
 

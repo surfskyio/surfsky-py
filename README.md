@@ -142,7 +142,8 @@ page = await client.scrape("https://example.com", proxy=proxy)
 A datacenter proxy takes `country` only. Residential and mobile also take
 `region`, `city` and `asn`, or `pool`, or `lat` with `lon`, and for a browser,
 `session_minutes`, `unique_ip`, `keep_asn` and `keep_ip`. `client.proxies` lists
-locations and quota.
+locations (`countries("datacenter")` for datacenter) and `traffic()` reads the
+traffic of each kind; mobile traffic counts as residential.
 
 A profile keeps its fingerprint, proxy and cookies between sessions. Inside
 the client context:
@@ -215,12 +216,14 @@ except APIError as exc:
 | `AuthenticationError`, `PaymentRequiredError`         | 401, 402                             |
 | `ForbiddenError`, `NotFoundError`, `ConflictError`    | 403, 404, 409                        |
 | `RateLimitError`                                      | 429                                  |
-| `SharedTrafficLimitError`, `PremiumTrafficLimitError` | 429, proxy traffic quota used up     |
+| `TrafficLimitError`                                   | 429, proxy traffic limit reached     |
+| `ProxyTypeUnavailableError` (a `ForbiddenError`)      | 403, no proxies of that type on plan |
+| `ProxyCountryUnavailableError` (a `BadRequestError`)  | 400, no proxy in that country        |
 | `ServerError`                                         | 5xx                                  |
 | `APIConnectionError`, `APITimeoutError`               | no response                          |
 | `BrowserTimeoutError`, `PageClosedError`, `CDPError`  | browser wait, closed page, CDP reply |
 
-The quota errors are not subclasses of `RateLimitError` and are never retried.
+`TrafficLimitError` is not a subclass of `RateLimitError` and is never retried.
 Idempotent requests retry on 429, 5xx and connection errors, `max_retries=3` by
 default. POST and PATCH retry only on 429 or a failed connect, so a lost reply
 cannot start a second billed session.
