@@ -124,6 +124,17 @@ finally:
 The cloud also stops a session after 30 seconds without CDP traffic. Raise that
 with `browser_settings=BrowserSettings(inactive_kill_timeout=300)`, up to 3600.
 
+For a long run with quiet stretches, or one that must outlive a dropped CDP
+connection, pass `keep_alive=True` to `client.session()` or `client.browser()`.
+The SDK then pings the session over REST until the block exits, so the session
+stays up while your process runs and stops by the timeout once it dies.
+Reconnect to the same `connect_url` after a drop:
+
+```python
+async with client.session(keep_alive=True) as session:
+    browser = await pw.chromium.connect_over_cdp(session.connect_url)
+```
+
 ## Profiles and proxies
 
 `proxy` takes a `Proxy` or your own proxy URL. The same `Proxy` goes to a browser

@@ -2,6 +2,7 @@ import asyncio
 import copy
 import logging
 import os
+import threading
 from collections.abc import AsyncIterator, Iterable, Iterator, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
@@ -51,6 +52,27 @@ def connection(api_token: str | None, base_url: str | None) -> tuple[str, dict[s
         "User-Agent": f"surfsky-py/{version('surfsky')} httpx/{httpx.__version__}",
     }
     return url.rstrip("/"), headers
+
+
+def ping_interval(options: SessionOptions) -> float:
+    settings = options.get("browser_settings")
+    timeout = settings.inactive_kill_timeout if settings else None
+    return (timeout or 30) / 3
+
+
+async def ping_session(
+    client: "AsyncSurfsky", internal_uuid: str, interval: float
+) -> None:
+    fast = client.with_options(timeout=8, max_retries=0)
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            response = await fast.request("GET", f"/proxy/{internal_uuid}/json/version")
+        except Exception as exc:
+            logger.warning(f"keep-alive failed for session {internal_uuid}: {exc!r}")
+            continue
+        if response.status_code == 404:  # the session is gone
+            return
 
 
 async def stop_session(client: "AsyncSurfsky", internal_uuid: str) -> None:
@@ -154,16 +176,38 @@ class Surfsky:
 
     @contextmanager
     def session(
-        self, *, profile_uuid: str | None = None, **options: Unpack[SessionOptions]
+        self,
+        *,
+        profile_uuid: str | None = None,
+        keep_alive: bool = False,
+        **options: Unpack[SessionOptions],
     ) -> Iterator[Session]:
         if profile_uuid is None:
             session = self.profiles.start_one_time(**options)
         else:
             session = self.profiles.start(profile_uuid, **options)
+        fast = self.with_options(timeout=8, max_retries=0)
+        stopped = threading.Event()
+
+        def ping() -> None:
+            path = f"/proxy/{session.internal_uuid}/json/version"
+            while not stopped.wait(ping_interval(options)):
+                try:
+                    response = fast.request("GET", path)
+                except Exception as exc:
+                    logger.warning(
+                        f"keep-alive failed for session {session.internal_uuid}: {exc!r}"
+                    )
+                    continue
+                if response.status_code == 404:  # the session is gone
+                    return
+
+        if keep_alive:
+            threading.Thread(target=ping, daemon=True).start()
         try:
             yield session
         finally:
-            fast = self.with_options(timeout=8, max_retries=0)
+            stopped.set()
             try:
                 fast.profiles.stop(session)
             except Exception as exc:
@@ -286,15 +330,26 @@ class AsyncSurfsky:
 
     @asynccontextmanager
     async def session(
-        self, *, profile_uuid: str | None = None, **options: Unpack[SessionOptions]
+        self,
+        *,
+        profile_uuid: str | None = None,
+        keep_alive: bool = False,
+        **options: Unpack[SessionOptions],
     ) -> AsyncIterator[Session]:
         if profile_uuid is None:
             session = await self.profiles.start_one_time(**options)
         else:
             session = await self.profiles.start(profile_uuid, **options)
+        ping = None
+        if keep_alive:
+            ping = asyncio.create_task(
+                ping_session(self, session.internal_uuid, ping_interval(options))
+            )
         try:
             yield session
         finally:
+            if ping:
+                ping.cancel()
             await stop_session(self, session.internal_uuid)
 
     def browser(
@@ -305,6 +360,7 @@ class AsyncSurfsky:
         block_urls: Sequence[str] | None = None,
         allow_urls: Sequence[str] | None = None,
         command_timeout: float | None = 60.0,
+        keep_alive: bool = False,
         **options: Unpack[SessionOptions],
     ) -> AbstractAsyncContextManager["Browser"]:
         from .browser import start_session
@@ -312,6 +368,7 @@ class AsyncSurfsky:
         return start_session(
             self,
             profile_uuid=profile_uuid,
+            keep_alive=keep_alive,
             block_resources=block_resources,
             block_urls=block_urls,
             allow_urls=allow_urls,

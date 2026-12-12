@@ -368,13 +368,16 @@ async def start_session(
     block_urls: Sequence[str] | None = None,
     allow_urls: Sequence[str] | None = None,
     command_timeout: float | None = 60.0,
+    keep_alive: bool = False,
     **options: Unpack[SessionOptions],
 ) -> AsyncIterator[Browser]:
     blocked = normalize_blocked(block_resources)
     blocked_urls = normalize_urls(block_urls)
     allowed_urls = normalize_urls(allow_urls, "allow_urls")
     async with (
-        client.session(profile_uuid=profile_uuid, **options) as session,
+        client.session(
+            profile_uuid=profile_uuid, keep_alive=keep_alive, **options
+        ) as session,
         Browser(
             session,
             block_resources=blocked,

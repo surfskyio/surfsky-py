@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import pytest
 
 from surfsky import AsyncSurfsky, ConfigurationError, Surfsky
@@ -291,3 +294,48 @@ def test_stop_all_stops_every_running_session(httpx_mock, client: Surfsky):
     )
     assert client.profiles.stop_all().stopped == ["s1", "s2"]
     assert httpx_mock.get_requests()[0].url.path == "/profiles/stop"
+
+
+PING = "https://api.test/proxy/s9/json/version"
+
+
+async def test_keep_alive_pings_the_session_until_it_stops(monkeypatch, httpx_mock):
+    from conftest import session_endpoints
+
+    monkeypatch.setattr("surfsky.client.ping_interval", lambda options: 0.01)
+    session_endpoints(httpx_mock)
+    httpx_mock.add_response(method="GET", url=PING, json={}, is_reusable=True)
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as aclient:
+        async with aclient.session(keep_alive=True):
+            await asyncio.sleep(0.1)
+        pings = len(httpx_mock.get_requests(method="GET"))
+        await asyncio.sleep(0.05)
+    assert pings >= 2
+    assert len(httpx_mock.get_requests(method="GET")) == pings
+
+
+def test_sync_keep_alive_ends_once_the_session_is_gone(
+    monkeypatch, httpx_mock, client: Surfsky
+):
+    monkeypatch.setattr("surfsky.client.ping_interval", lambda options: 0.01)
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/one_time",
+        json={"internal_uuid": "s9", "ws_url": "wss://x"},
+    )
+    httpx_mock.add_response(method="GET", url=PING, status_code=404)
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/s9/stop",
+        json={"success": True, "data": None},
+    )
+    with client.session(keep_alive=True):
+        time.sleep(0.1)
+    assert len(httpx_mock.get_requests(method="GET")) == 1
+
+
+def test_ping_interval_is_a_third_of_the_idle_timeout():
+    from surfsky import BrowserSettings
+    from surfsky.client import ping_interval
+
+    assert ping_interval({}) == 10
+    settings = BrowserSettings(inactive_kill_timeout=300)
+    assert ping_interval({"browser_settings": settings}) == 100
