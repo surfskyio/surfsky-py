@@ -282,6 +282,8 @@ class AsyncSurfsky:
             for reply in late:
                 with suppress(Exception):
                     started = spec.result(reply)
+                    if isinstance(started, ScrapeResult):
+                        started = started.session
                     if isinstance(started, Session):
                         await stop_session(self, started.internal_uuid)
             raise

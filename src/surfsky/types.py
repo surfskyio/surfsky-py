@@ -292,6 +292,8 @@ class ScrapeRequest(ScrapeBase):
     proxy: Proxy | None = None
     retry: bool | None = None
     new_browser: bool | None = None
+    keep_browser: bool | None = None
+    inactive_kill_timeout: int | None = Field(default=None, ge=1, le=3600)
 
     @model_validator(mode="after")
     def check_proxy(self) -> Self:
@@ -429,6 +431,7 @@ class ScrapeResult(Model):
     metadata: ScrapeMetadata | None = None
     challenge: ScrapeChallenge | None = None
     proxy: ScrapeResultProxy | None = None
+    session: Session | None = None  # with keep_browser: the browser, the page open in it
     cookies: list[Cookie] | None = None  # the "cookies" format: the jar after the scrape
     content: str | None = None  # the "html" format: cleaned HTML
     raw_html: str | None = None

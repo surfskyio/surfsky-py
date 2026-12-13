@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -13,6 +14,7 @@ from surfsky import (
     Proxy,
     ScrapeResultProxy,
     ScreenshotOptions,
+    Session,
     WaitAction,
 )
 
@@ -185,6 +187,44 @@ def test_scrape_sends_proxy_retry_and_browser_choice(httpx_mock, client):
         "retry": False,
     }
     assert fresh == {"url": "https://x", "proxy": {"country": "DE"}, "new_browser": True}
+
+
+def test_scrape_with_keep_browser_returns_the_session_of_its_browser(httpx_mock, client):
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/scrape",
+        json={"success": True, "data": {
+            "status": 200, "session": {"internal_uuid": "s9", "ws_url": "wss://x/proxy/s9"},
+        }},
+    )
+    result = client.scrape("https://x", keep_browser=True, inactive_kill_timeout=300)
+    assert result.session == Session(internal_uuid="s9", ws_url="wss://x/proxy/s9")
+    [request] = httpx_mock.get_requests()
+    assert json.loads(request.content) == {
+        "url": "https://x", "keep_browser": True, "inactive_kill_timeout": 300,
+    }
+
+
+async def test_a_scrape_cancelled_mid_post_stops_the_session_it_kept(httpx_mock):
+    from surfsky import AsyncSurfsky
+
+    async def scraped(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.05)
+        session = {"internal_uuid": "s9", "ws_url": "wss://x"}
+        return httpx.Response(200, json={"success": True, "data": {"session": session}})
+
+    httpx_mock.add_callback(scraped, method="POST", url="https://api.test/scrape")
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/s9/stop",
+        json={"success": True, "data": None},
+    )
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as client:
+        scrape = asyncio.create_task(client.scrape("https://x", keep_browser=True))
+        await asyncio.sleep(0.01)
+        scrape.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await scrape
+    paths = [r.url.path for r in httpx_mock.get_requests()]
+    assert paths == ["/scrape", "/profiles/s9/stop"]
 
 
 def test_scrape_sends_the_proxy_as_it_is(httpx_mock, client):

@@ -80,6 +80,8 @@ class ScrapeOptions(ScrapeBaseOptions, total=False):
     proxy: Proxy | None
     retry: bool | None
     new_browser: bool | None
+    keep_browser: bool | None
+    inactive_kill_timeout: int | None
 
 
 class ProfileScrapeOptions(ScrapeBaseOptions, total=False):
@@ -224,6 +226,7 @@ def scrape(session: Session | str | None, request: ScrapeBase) -> Spec[ScrapeRes
         json=dump(request),
         parse=ScrapeResult.model_validate,
         timeout=SCRAPE_TIMEOUT,
+        shield=bool(getattr(request, "keep_browser", False)),
     )
 
 
