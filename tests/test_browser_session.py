@@ -554,7 +554,7 @@ async def test_type_and_fill_check_that_the_click_took_focus():
     focused = {"result": {"type": "boolean", "value": True}}
     browser._client = RecordingCDP({  # type: ignore[assignment]
         "Human.click": {}, "Human.type": {}, "Human.press": {},
-        "Runtime.callFunctionOn": focused,
+        "Runtime.callFunctionOn": focused, "Runtime.evaluate": {"result": {"type": "undefined"}},
     })
     await browser.type("#q", "hi")
     await browser.fill("#q", "hello")
@@ -575,6 +575,22 @@ async def test_type_and_fill_check_that_the_click_took_focus():
     with pytest.raises(ValueError, match="'#q' did not take focus"):
         await browser.fill("#q", "hello")
     assert browser._client.calls[-1][0] == "Runtime.callFunctionOn"
+
+
+async def test_type_appends_and_fill_selects_the_whole_field_before_the_keys():
+    browser = make_browser()
+    browser._client = RecordingCDP({  # type: ignore[assignment]
+        "Human.click": {}, "Human.type": {}, "Runtime.evaluate": {"result": {"type": "undefined"}},
+        "Runtime.callFunctionOn": {"result": {"type": "boolean", "value": True}},
+    })
+    calls = browser._client.calls
+    for act, selects in ((browser.type, False), (browser.fill, True)):
+        calls.clear()
+        await act("#q", "hi")
+        names = [name for name, _ in calls]
+        at = next(i for i, call in enumerate(calls) if "documentboundary" in str(call))
+        assert names.index("Human.click") < at < names.index("Human.type")
+        assert ("extend" in str(calls[at])) is selects
 
 
 async def test_reload_uses_page_reload_and_waits_for_the_new_document():
@@ -1422,15 +1438,18 @@ async def test_select_refuses_a_select_drawn_over_by_a_custom_widget():
 COUNTRIES = (
     "Choose", "Laos", "Latvia", "Lebanon", "Liberia", "Libya", "Llandudno", "Dominica",
     "Dominican Republic", "Denmark", "United Arab Emirates", "United Kingdom", "United States",
+    "South Georgia and the Islands", "Norway (+47)", "+7",
 )
 
 
 @pytest.mark.parametrize(
     ("label", "typed", "disabled"),
     [
-        ("United Kingdom", "united k", ()),
-        ("Llandudno", "lla", ()),
-        ("Dominican Republic", "do", ("Dominica",)),
+        ("United Kingdom", "united kingdom", ()),
+        ("Llandudno", "llandudno", ()),
+        ("Dominican Republic", "dominican republic", ("Dominica",)),
+        ("South Georgia and the Islands", "south georgia and th", ()),
+        ("Norway (+47)", "norway (", ()),
     ],
 )
 async def test_select_types_ahead_to_a_far_option(label, typed, disabled):
@@ -1446,15 +1465,40 @@ async def test_select_types_ahead_to_a_far_option(label, typed, disabled):
     ]
 
 
+async def test_select_types_ahead_to_a_label_listed_twice():
+    makes = ("All makes", "Acura", "Audi", "BMW", "Tesla", "Toyota", "Acura", "Audi", "Toyota")
+    chosen = select_state(*makes)
+    chosen["options"][5]["selected"] = True
+    browser = make_browser()
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*makes, selected=("All makes",)), chosen
+    )
+    assert await browser.select_option("#make", "toyota") == "toyota"
+    assert browser._client.human()[1:] == [
+        *[("Human.press", {"key": key}) for key in "toyota"], ("Human.press", {"key": "Enter"}),
+    ]
+
+
+async def test_select_arrows_to_an_option_with_nothing_to_type():
+    browser = make_browser()
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*COUNTRIES, selected=("Choose",)), select_state(*COUNTRIES, selected=("+7",))
+    )
+    assert await browser.select_option("#country", label="+7") == "+7"
+    assert browser._client.human()[1:] == [
+        *[("Human.press", {"key": "ArrowDown"})] * 15, ("Human.press", {"key": "Enter"}),
+    ]
+
+
 async def test_select_arrows_past_options_a_person_cannot_choose():
     browser = make_browser()
     browser._client = SelectCDP(  # type: ignore[assignment]
         select_state(*COUNTRIES, selected=("Choose",), disabled=("Latvia",), hidden=("Liberia",)),
-        select_state(*COUNTRIES, selected=("Dominica",)),
+        select_state(*COUNTRIES, selected=("Libya",)),
     )
-    assert await browser.select_option("#country", label="Dominica") == "dominica"
+    assert await browser.select_option("#country", label="Libya") == "libya"
     assert browser._client.human()[1:] == [
-        *[("Human.press", {"key": "ArrowDown"})] * 5, ("Human.press", {"key": "Enter"}),
+        *[("Human.press", {"key": "ArrowDown"})] * 3, ("Human.press", {"key": "Enter"}),
     ]
 
 

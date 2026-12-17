@@ -61,6 +61,13 @@ MATCHES = "function (s) { return this.nodeType === 1 && (s == null || this.match
 
 IS_FOCUSED = "function () { return this.getRootNode().activeElement === this }"
 
+CARET_TO_END = "() => getSelection().modify('move', 'forward', 'documentboundary')"
+
+SELECT_FIELD = """() => {
+  getSelection().modify('move', 'backward', 'documentboundary');
+  getSelection().modify('extend', 'forward', 'documentboundary');
+}"""
+
 RESPONSE_STATUS = 'performance.getEntriesByType("navigation")[0]?.responseStatus'
 
 DialogHandler = Callable[[str, str], bool | str | None]
@@ -584,11 +591,13 @@ class Page(Actions):
     async def type(self, selector: str, text: str) -> Any:
         await self.click(selector)
         await self._validate_focus(selector)
+        await self.evaluate(CARET_TO_END)
         return await self.keyboard.type(text)
 
     async def fill(self, selector: str, text: str) -> Any:
         await self.click(selector, click_count=3)
         await self._validate_focus(selector)
+        await self.evaluate(SELECT_FIELD)
         if not text:  # nothing typed leaves the selection in place
             return await self.keyboard.press("Backspace")
         return await self.keyboard.type(text)
@@ -678,20 +687,9 @@ class Page(Actions):
             ]
             down = sum(at < i <= index for i in shown)
             up = sum(index <= i < at for i in shown)
-            name = option["label"].lstrip().lower()
-            others = [o["label"].lstrip().lower() for o in options if not o["disabled"]]
-            others.remove(name)
-            prefix = next(
-                (
-                    name[:n]
-                    for n in range(1, len(name) + 1)
-                    if (n == 1 or len(set(name[:n])) > 1)
-                    and not any(other.startswith(name[:n]) for other in others)
-                ),
-                None,
-            )
-            if prefix and down + up > 3:
-                for char in prefix:
+            typed = option["label"].lstrip().lower().split("+")[0][:20]
+            if down + up > 3 and len(set(typed)) > 1:
+                for char in typed:
                     await self.keyboard.press("Space" if char == " " else char)
             else:
                 for _ in range(down + up):
