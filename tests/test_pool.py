@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from conftest import PostsViaSend, both_ways, cancelled_after, session_endpoints
-from surfsky.browser import Browser, CapturedResponse, Page
+from surfsky.browser import Browser, CapturedResponse, CDPError, Page
 from surfsky.browser.pool import BrowserPool, StopRun
 from surfsky.types import Session
 
@@ -811,6 +811,21 @@ async def test_release_forgets_captures_and_the_dialog_handler(monkeypatch):
         async with pool.lease() as browser:
             with pytest.raises(RuntimeError, match="capture_responses"):
                 await browser.wait_for_response("/api/")
+
+
+async def test_a_failed_stop_capturing_is_retried_before_the_next_lease(monkeypatch):
+    pool = _offline_pool(monkeypatch, concurrency=1)
+    async with pool:
+        async with pool.lease() as browser:
+            await browser.capture_responses("/api/")
+            client = browser._client
+            send = client.send
+            client.send = AsyncMock(side_effect=CDPError("Network.disable failed"))  # type: ignore[method-assign]
+            with pytest.raises(CDPError):
+                await browser.stop_capturing()
+            client.send = send  # type: ignore[method-assign]
+        assert client.calls.count("Network.disable") == 1  # type: ignore[attr-defined]
+        assert not browser.should_recycle
 
 
 def test_the_pool_refuses_a_bare_string_of_url_patterns():

@@ -61,12 +61,7 @@ MATCHES = "function (s) { return this.nodeType === 1 && (s == null || this.match
 
 IS_FOCUSED = "function () { return this.getRootNode().activeElement === this }"
 
-CARET_TO_END = "() => getSelection().modify('move', 'forward', 'documentboundary')"
-
-SELECT_FIELD = """() => {
-  getSelection().modify('move', 'backward', 'documentboundary');
-  getSelection().modify('extend', 'forward', 'documentboundary');
-}"""
+IS_MAC = "navigator.platform.startsWith('Mac')"
 
 RESPONSE_STATUS = 'performance.getEntriesByType("navigation")[0]?.responseStatus'
 
@@ -395,12 +390,11 @@ class Page(Actions):
             await self.send("Network.enable")
 
     async def stop_capturing(self) -> None:
-        capturing = bool(self._captures)
+        if self._captures and not self._closed:
+            await self.send("Network.disable")
         self._captures.clear()
         self._responses = []
         self._in_flight.clear()
-        if capturing and not self._closed:
-            await self.send("Network.disable")
 
     async def wait_for_response(
         self, fragment: str, *, timeout: float = 30.0
@@ -591,13 +585,15 @@ class Page(Actions):
     async def type(self, selector: str, text: str) -> Any:
         await self.click(selector)
         await self._validate_focus(selector)
-        await self.evaluate(CARET_TO_END)
+        await self.keyboard.press(
+            "Meta+ArrowDown" if await self.evaluate(IS_MAC) else "Control+End"
+        )
         return await self.keyboard.type(text)
 
     async def fill(self, selector: str, text: str) -> Any:
-        await self.click(selector, click_count=3)
+        await self.click(selector)
         await self._validate_focus(selector)
-        await self.evaluate(SELECT_FIELD)
+        await self.keyboard.press("ControlOrMeta+a")
         if not text:  # nothing typed leaves the selection in place
             return await self.keyboard.press("Backspace")
         return await self.keyboard.type(text)

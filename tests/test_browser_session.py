@@ -562,10 +562,13 @@ async def test_type_and_fill_check_that_the_click_took_focus():
     human = [call for call in browser._client.calls if call[0].startswith("Human.")]
     assert human == [
         ("Human.click", {"selector": "#q"}),
+        ("Human.press", {"key": "Control+End"}),
         ("Human.type", {"text": "hi"}),
-        ("Human.click", {"selector": "#q", "clickCount": 3}),
+        ("Human.click", {"selector": "#q"}),
+        ("Human.press", {"key": "ControlOrMeta+a"}),
         ("Human.type", {"text": "hello"}),
-        ("Human.click", {"selector": "#q", "clickCount": 3}),
+        ("Human.click", {"selector": "#q"}),
+        ("Human.press", {"key": "ControlOrMeta+a"}),
         ("Human.press", {"key": "Backspace"}),  # the selection, nothing typed over it
     ]
     checks = browser._client.sent("Runtime.callFunctionOn")
@@ -577,20 +580,19 @@ async def test_type_and_fill_check_that_the_click_took_focus():
     assert browser._client.calls[-1][0] == "Runtime.callFunctionOn"
 
 
-async def test_type_appends_and_fill_selects_the_whole_field_before_the_keys():
+@pytest.mark.parametrize(("mac", "end"), [(True, "Meta+ArrowDown"), (False, "Control+End")])
+async def test_type_moves_to_the_end_with_the_profiles_keys_and_no_script_selects(mac, end):
     browser = make_browser()
     browser._client = RecordingCDP({  # type: ignore[assignment]
-        "Human.click": {}, "Human.type": {}, "Runtime.evaluate": {"result": {"type": "undefined"}},
+        "Human.click": {}, "Human.type": {}, "Human.press": {},
+        "Runtime.evaluate": {"result": {"type": "boolean", "value": mac}},
         "Runtime.callFunctionOn": {"result": {"type": "boolean", "value": True}},
     })
-    calls = browser._client.calls
-    for act, selects in ((browser.type, False), (browser.fill, True)):
-        calls.clear()
-        await act("#q", "hi")
-        names = [name for name, _ in calls]
-        at = next(i for i, call in enumerate(calls) if "documentboundary" in str(call))
-        assert names.index("Human.click") < at < names.index("Human.type")
-        assert ("extend" in str(calls[at])) is selects
+    await browser.type("#q", "hi")
+    await browser.fill("#q", "hi")
+    presses = [params["key"] for params in browser._client.sent("Human.press")]
+    assert presses == [end, "ControlOrMeta+a"]
+    assert "getSelection" not in str(browser._client.calls)
 
 
 async def test_reload_uses_page_reload_and_waits_for_the_new_document():
