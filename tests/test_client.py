@@ -339,3 +339,80 @@ def test_ping_interval_is_a_third_of_the_idle_timeout():
     assert ping_interval({}) == 10
     settings = BrowserSettings(inactive_kill_timeout=300)
     assert ping_interval({"browser_settings": settings}) == 100
+
+
+async def test_keep_alive_stops_a_session_whose_settings_are_a_dict(httpx_mock):
+    from conftest import session_endpoints
+
+    session_endpoints(httpx_mock)
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as aclient:
+        async with aclient.session(
+            keep_alive=True, browser_settings={"inactive_kill_timeout": 300},  # type: ignore[arg-type]
+        ):
+            pass
+    paths = [r.url.path for r in httpx_mock.get_requests()]
+    assert paths == ["/profiles/one_time", "/profiles/s9/stop"]
+
+
+def test_sync_keep_alive_pings_and_stops_a_session_whose_settings_are_a_dict(
+    httpx_mock, client: Surfsky
+):
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/one_time",
+        json={"internal_uuid": "s9", "ws_url": "wss://x"},
+    )
+    httpx_mock.add_response(method="GET", url=PING, status_code=404)
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/s9/stop",
+        json={"success": True, "data": None},
+    )
+    with client.session(
+        keep_alive=True, browser_settings={"inactive_kill_timeout": 1},  # type: ignore[arg-type]
+    ):
+        time.sleep(0.5)  # a third of the timeout, and half as much again
+    paths = [r.url.path for r in httpx_mock.get_requests()]
+    assert paths == ["/profiles/one_time", "/proxy/s9/json/version", "/profiles/s9/stop"]
+
+
+def slash_uuid_endpoints(httpx_mock) -> None:
+    httpx_mock.add_response(
+        method="POST", url="https://api.test/profiles/one_time",
+        json={"internal_uuid": "a/b", "ws_url": "wss://x"},
+    )
+    httpx_mock.add_response(method="GET", status_code=404)
+    httpx_mock.add_response(method="POST", json={"success": True, "data": None})
+
+
+async def test_keep_alive_encodes_the_session_id_in_its_path(monkeypatch, httpx_mock):
+    monkeypatch.setattr("surfsky.client.ping_interval", lambda options: 0.01)
+    slash_uuid_endpoints(httpx_mock)
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as aclient:
+        async with aclient.session(keep_alive=True):
+            await asyncio.sleep(0.05)
+    (ping,) = httpx_mock.get_requests(method="GET")
+    assert ping.url.raw_path == b"/proxy/a%2Fb/json/version"
+
+
+def test_sync_keep_alive_encodes_the_session_id_in_its_path(
+    monkeypatch, httpx_mock, client: Surfsky
+):
+    monkeypatch.setattr("surfsky.client.ping_interval", lambda options: 0.01)
+    slash_uuid_endpoints(httpx_mock)
+    with client.session(keep_alive=True):
+        time.sleep(0.05)
+    (ping,) = httpx_mock.get_requests(method="GET")
+    assert ping.url.raw_path == b"/proxy/a%2Fb/json/version"
+
+
+async def test_invalid_browser_settings_raise_before_any_request(
+    httpx_mock, client: Surfsky
+):
+    bad = {"inactive_kill_timeout": "soon"}
+    with pytest.raises(ValueError, match="inactive_kill_timeout"):
+        with client.session(keep_alive=True, browser_settings=bad):  # type: ignore[arg-type]
+            pass
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as aclient:
+        with pytest.raises(ValueError, match="inactive_kill_timeout"):
+            async with aclient.session(keep_alive=True, browser_settings=bad):  # type: ignore[arg-type]
+                pass
+    assert httpx_mock.get_requests() == []

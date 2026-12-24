@@ -30,8 +30,8 @@ from .resources import (
     Proxies,
 )
 from .resources.profiles import ScrapeOptions, SessionOptions, scrape
-from .transport import AUTH_HEADER, Spec, asend, finish, send
-from .types import ScrapeRequest, ScrapeResult, Session
+from .transport import AUTH_HEADER, Spec, asend, finish, ref, send
+from .types import BrowserSettings, ScrapeRequest, ScrapeResult, Session
 
 if TYPE_CHECKING:
     from .browser import Browser, BrowserPool, PoolHandler, PoolOptions, PoolOutcome
@@ -55,19 +55,19 @@ def connection(api_token: str | None, base_url: str | None) -> tuple[str, dict[s
 
 
 def ping_interval(options: SessionOptions) -> float:
-    settings = options.get("browser_settings")
-    timeout = settings.inactive_kill_timeout if settings else None
-    return (timeout or 30) / 3
+    settings = BrowserSettings.model_validate(options.get("browser_settings") or {})
+    return (settings.inactive_kill_timeout or 30) / 3
 
 
 async def ping_session(
     client: "AsyncSurfsky", internal_uuid: str, interval: float
 ) -> None:
     fast = client.with_options(timeout=8, max_retries=0)
+    path = f"/proxy/{ref(internal_uuid)}/json/version"
     while True:
         await asyncio.sleep(interval)
         try:
-            response = await fast.request("GET", f"/proxy/{internal_uuid}/json/version")
+            response = await fast.request("GET", path)
         except Exception as exc:
             logger.warning(f"keep-alive failed for session {internal_uuid}: {exc!r}")
             continue
@@ -182,16 +182,17 @@ class Surfsky:
         keep_alive: bool = False,
         **options: Unpack[SessionOptions],
     ) -> Iterator[Session]:
+        interval = ping_interval(options)
+        fast = self.with_options(timeout=8, max_retries=0)
+        stopped = threading.Event()
         if profile_uuid is None:
             session = self.profiles.start_one_time(**options)
         else:
             session = self.profiles.start(profile_uuid, **options)
-        fast = self.with_options(timeout=8, max_retries=0)
-        stopped = threading.Event()
 
         def ping() -> None:
-            path = f"/proxy/{session.internal_uuid}/json/version"
-            while not stopped.wait(ping_interval(options)):
+            path = f"/proxy/{ref(session.internal_uuid)}/json/version"
+            while not stopped.wait(interval):
                 try:
                     response = fast.request("GET", path)
                 except Exception as exc:
@@ -202,9 +203,9 @@ class Surfsky:
                 if response.status_code == 404:  # the session is gone
                     return
 
-        if keep_alive:
-            threading.Thread(target=ping, daemon=True).start()
         try:
+            if keep_alive:
+                threading.Thread(target=ping, daemon=True).start()
             yield session
         finally:
             stopped.set()
@@ -338,16 +339,17 @@ class AsyncSurfsky:
         keep_alive: bool = False,
         **options: Unpack[SessionOptions],
     ) -> AsyncIterator[Session]:
+        interval = ping_interval(options)
+        ping = None
         if profile_uuid is None:
             session = await self.profiles.start_one_time(**options)
         else:
             session = await self.profiles.start(profile_uuid, **options)
-        ping = None
-        if keep_alive:
-            ping = asyncio.create_task(
-                ping_session(self, session.internal_uuid, ping_interval(options))
-            )
         try:
+            if keep_alive:
+                ping = asyncio.create_task(
+                    ping_session(self, session.internal_uuid, interval)
+                )
             yield session
         finally:
             if ping:

@@ -148,13 +148,9 @@ def test_unknown_blocked_resource_raises():
 
 
 class RecordingCDP:
-    """Returns canned results per method and records what was sent. Script runs
-    in an isolated world, so that one is always on offer."""
-
     def __init__(self, results: dict) -> None:
         self.results = {
             "Page.createIsolatedWorld": {"executionContextId": 7},
-            "DOM.getDocument": {"root": {"nodeId": 1}},
             "DOM.querySelector": {"nodeId": 7},
             "DOM.resolveNode": {"object": {"objectId": "O7"}},
             "DOM.performSearch": {"searchId": "s", "resultCount": 0},
@@ -162,10 +158,24 @@ class RecordingCDP:
             **results,
         }
         self.calls: list[tuple[str, dict]] = []
+        self.root = 1000
+        self.nodes: set[int] = set()
 
     async def send(self, method, params=None, session_id=None):
-        self.calls.append((method, params or {}))
-        return self.results[method]
+        params = params or {}
+        self.calls.append((method, params))
+        await asyncio.sleep(0)
+        if method == "DOM.getDocument":
+            self.root += 1
+            self.nodes = {self.root}
+            return {"root": {"nodeId": self.root}}
+        if "nodeId" in params and params["nodeId"] not in self.nodes:
+            raise CDPError("Could not find node with given id", code=-32000)
+        result = self.results[method]
+        if method == "DOM.getSearchResults" and not self.nodes:
+            return {"nodeIds": [0] * len(result["nodeIds"])}
+        self.nodes.update(filter(None, [result.get("nodeId"), *result.get("nodeIds", ())]))
+        return result
 
     def sent(self, method: str) -> list[dict]:
         return [params for m, params in self.calls if m == method]
@@ -190,7 +200,6 @@ async def test_screenshot_passes_quality_for_webp():
 async def test_content_serializes_the_dom_without_running_script():
     browser = make_browser()
     browser._client = RecordingCDP({  # type: ignore[assignment]
-        "DOM.getDocument": {"root": {"nodeId": 1}},
         "DOM.getOuterHTML": {"outerHTML": "<!DOCTYPE html><html></html>"},
     })
     assert await browser.content() == "<!DOCTYPE html><html></html>"
@@ -279,14 +288,10 @@ async def test_a_stale_node_is_reported_as_the_navigation_race_it_is():
     assert caught.value.code == -32000
 
 
-DOCUMENT = {"root": {"nodeId": 1}}
-
-
 async def test_wait_for_returns_once_the_element_has_a_box():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
         {
-            "DOM.getDocument": DOCUMENT,
             "DOM.querySelectorAll": {"nodeIds": [2]},
             "DOM.getBoxModel": {"model": {"width": 80, "height": 20}},
         }
@@ -299,7 +304,6 @@ async def test_wait_for_ignores_a_box_of_no_size():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
         {
-            "DOM.getDocument": DOCUMENT,
             "DOM.querySelectorAll": {"nodeIds": [2]},
             "DOM.getBoxModel": {"model": {"width": 0, "height": 0}},
         }
@@ -311,7 +315,7 @@ async def test_wait_for_ignores_a_box_of_no_size():
 async def test_wait_for_attached_skips_the_box_lookup():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
-        {"DOM.getDocument": DOCUMENT, "DOM.querySelectorAll": {"nodeIds": [2]}}
+        {"DOM.querySelectorAll": {"nodeIds": [2]}}
     )
     await browser.wait_for_selector("#hidden", visible=False, timeout=1)
     assert "DOM.getBoxModel" not in [m for m, _ in browser._client.calls]
@@ -324,16 +328,14 @@ async def test_wait_for_polls_through_a_document_replaced_under_it():
             self.swaps = swaps
 
         async def send(self, method, params=None, session_id=None):
-            self.calls.append((method, params or {}))
             if method == "DOM.querySelectorAll" and self.swaps > 0:
                 self.swaps -= 1
-                raise CDPError("Could not find node with given id", code=-32000)
-            return self.results[method]
+                self.nodes.clear()
+            return await super().send(method, params, session_id)
 
     browser = make_browser()
     browser._client = RacingCDP(  # type: ignore[assignment]
         {
-            "DOM.getDocument": DOCUMENT,
             "DOM.querySelectorAll": {"nodeIds": [2]},
             "DOM.getBoxModel": {"model": {"width": 80, "height": 20}},
         },
@@ -347,7 +349,7 @@ async def test_wait_for_polls_through_a_document_replaced_under_it():
 async def test_wait_for_names_what_never_showed_up():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
-        {"DOM.getDocument": DOCUMENT, "DOM.querySelectorAll": {"nodeIds": []}}
+        {"DOM.querySelectorAll": {"nodeIds": []}}
     )
     with pytest.raises(TimeoutError, match=r"'#nope' was not visible within 0.2s"):
         await browser.wait_for_selector("#nope", timeout=0.2)
@@ -356,7 +358,7 @@ async def test_wait_for_names_what_never_showed_up():
 async def test_is_visible_answers_without_waiting():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
-        {"DOM.getDocument": DOCUMENT, "DOM.querySelectorAll": {"nodeIds": []}}
+        {"DOM.querySelectorAll": {"nodeIds": []}}
     )
     assert await browser.is_visible("#nope") is False
 
@@ -393,7 +395,6 @@ async def test_html_returns_one_element_and_none_for_a_miss():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
         {
-            "DOM.getDocument": DOCUMENT,
             "DOM.querySelector": {"nodeId": 2},
             "DOM.getOuterHTML": {"outerHTML": "<h1>Hi</h1>"},
         }
@@ -401,7 +402,7 @@ async def test_html_returns_one_element_and_none_for_a_miss():
     assert await browser.outer_html("h1") == "<h1>Hi</h1>"
 
     browser._client = RecordingCDP(  # type: ignore[assignment]
-        {"DOM.getDocument": DOCUMENT, "DOM.querySelector": {"nodeId": 0}}
+        {"DOM.querySelector": {"nodeId": 0}}
     )
     assert await browser.outer_html("h1") is None
 
@@ -438,7 +439,6 @@ async def test_an_xpath_with_no_match_is_a_miss():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
         {
-            "DOM.getDocument": DOCUMENT,
             "DOM.performSearch": {"searchId": "s", "resultCount": 0},
             "DOM.discardSearchResults": {},
         }
@@ -519,7 +519,6 @@ async def test_an_element_screenshot_clips_to_its_box_in_page_coordinates():
     browser = make_browser()
     browser._client = RecordingCDP(  # type: ignore[assignment]
         {
-            "DOM.getDocument": DOCUMENT,
             "DOM.querySelector": {"nodeId": 2},
             "DOM.scrollIntoViewIfNeeded": {},
             "DOM.getBoxModel": {"model": {"content": [10, 20, 90, 20, 90, 60, 10, 60]}},
@@ -649,21 +648,31 @@ async def test_evaluate_does_not_call_a_function_it_was_only_asked_to_read():
 
 
 class HistoryCDP(RecordingCDP):
-    """A navigation history that actually moves when it is told to."""
-
-    def __init__(self, urls: list[str], index: int) -> None:
+    def __init__(self, urls: list[str], index: int, reads_before_commit: int = 3) -> None:
         super().__init__({})
         self.entries = [{"id": n, "url": url} for n, url in enumerate(urls)]
         self.index = index
+        self.shows: dict[str, str] = {}  # entry URL -> what the tab shows for it
+        self.url = urls[index]
+        self.reads_before_commit = reads_before_commit
+        self.reads_left = 0
 
     async def send(self, method, params=None, session_id=None):
         self.calls.append((method, params or {}))
         if method == "Page.getNavigationHistory":
+            self.reads_left -= 1
+            if self.reads_left == 1:
+                self.url = ""
+            if self.reads_left == 0:
+                raise CDPError("Not attached to an active page")
+            if self.reads_left < 0:
+                url = self.entries[self.index]["url"]
+                self.url = self.shows.get(url, url)
             return {"currentIndex": self.index, "entries": self.entries}
         if method == "Page.navigateToHistoryEntry":
-            self.index = params["entryId"]
+            self.index, self.reads_left = params["entryId"], self.reads_before_commit
         if method == "Target.getTargetInfo":
-            return {"targetInfo": {"url": self.entries[self.index]["url"]}}
+            return {"targetInfo": {"url": self.url}}
         return {}
 
 
@@ -673,6 +682,42 @@ async def test_back_and_forward_walk_the_history():
     # the URL left behind contains the one we are going to, so only the index tells
     assert await browser.go_back() == "https://a.test/"
     assert await browser.go_forward() == "https://a.test/?p=2"
+
+
+async def test_a_history_step_that_never_commits_times_out():
+    browser = make_browser()
+    browser._client = HistoryCDP(["https://a.test/", "https://b.test/"], 1, reads_before_commit=99)  # type: ignore[assignment]
+    with pytest.raises(BrowserTimeoutError, match="history did not move within 0.35s"):
+        await browser.go_back(timeout=0.35)
+
+
+async def test_a_history_step_polls_through_a_url_read_that_fails():
+    class NoUrlYet(HistoryCDP):
+        async def send(self, method, params=None, session_id=None):
+            if method == "Target.getTargetInfo" and self.reads_left > 0:
+                raise CDPError("Not attached to an active page")
+            return await super().send(method, params, session_id)
+
+    browser = make_browser()
+    browser._client = NoUrlYet(["https://a.test/", "https://b.test/"], index=1)  # type: ignore[assignment]
+    assert await browser.go_back(timeout=1) == "https://a.test/"
+
+
+async def test_back_onto_an_entry_chrome_rewrote_returns_the_url_the_tab_shows():
+    # the start page commits as chrome://new-tab-page/ and the tab shows chrome://newtab/
+    browser = make_browser()
+    browser._client = HistoryCDP(["chrome://new-tab-page/", "https://a.test/"], index=1)  # type: ignore[assignment]
+    browser._client.shows["chrome://new-tab-page/"] = "chrome://newtab/"
+    assert await browser.go_back(timeout=1) == "chrome://newtab/"
+
+
+async def test_history_steps_between_the_entries_of_one_document():
+    # two pushState entries can share a URL
+    urls = ["https://a.test/", "https://a.test/two", "https://a.test/two"]
+    browser = make_browser()
+    browser._client = HistoryCDP(urls, index=0)  # type: ignore[assignment]
+    assert await browser.go_forward(timeout=1) == urls[1]
+    assert await browser.go_forward(timeout=1) == urls[2]
 
 
 async def test_history_ends_are_none_not_errors():
@@ -945,6 +990,21 @@ async def test_async_context_manager_connects_and_closes(fake_cdp):
         assert browser._client is fake_cdp
         assert browser.cdp is fake_cdp
     assert browser._client is None
+
+
+async def test_a_reconnect_asks_for_the_document_again(monkeypatch):
+    class WithDocument(FakeConnectCDP):
+        async def send(self, method, params=None, session_id=None):
+            await super().send(method, params, session_id)
+            return {"root": {"nodeId": 1}, "outerHTML": "<p>"}
+
+    fake = WithDocument()
+    monkeypatch.setattr(mod, "CDPClient", lambda ws, **kw: fake)
+    browser = make_browser()
+    for _ in range(2):
+        async with browser:
+            assert await browser.content() == await browser.content() == "<p>"
+    assert fake.calls.count("DOM.getDocument") == 2
 
 
 def test_public_exports_resolve():
@@ -1287,7 +1347,6 @@ async def test_text_takes_an_xpath_selector():
 async def test_attribute_reads_the_node_without_running_script():
     browser = make_browser()
     browser._client = RecordingCDP({  # type: ignore[assignment]
-        "DOM.getDocument": {"root": {"nodeId": 1}},
         "DOM.querySelector": {"nodeId": 7},
         "DOM.getAttributes": {"attributes": ["href", "/x", "class", "a b"]},
     })
@@ -1299,7 +1358,6 @@ async def test_attribute_reads_the_node_without_running_script():
 async def test_attribute_is_none_for_a_miss():
     browser = make_browser()
     browser._client = RecordingCDP({  # type: ignore[assignment]
-        "DOM.getDocument": {"root": {"nodeId": 1}},
         "DOM.querySelector": {"nodeId": 0},
     })
     assert await browser.get_attribute("a", "href") is None
@@ -1308,10 +1366,131 @@ async def test_attribute_is_none_for_a_miss():
 async def test_count_counts_matches_without_running_script():
     browser = make_browser()
     browser._client = RecordingCDP({  # type: ignore[assignment]
-        "DOM.getDocument": {"root": {"nodeId": 1}},
         "DOM.querySelectorAll": {"nodeIds": [3, 4, 5]},
     })
     assert await browser.count("li") == 3
+
+
+async def test_reads_gathered_on_one_page_all_answer():
+    browser = make_browser()
+    browser._client = RecordingCDP({  # type: ignore[assignment]
+        "DOM.querySelectorAll": {"nodeIds": [3, 4, 5]},
+        "DOM.getAttributes": {"attributes": ["href", "/x"]},
+        "DOM.getOuterHTML": {"outerHTML": "<p>para</p>"},
+        "Runtime.callFunctionOn": {"result": {"value": "Title"}},
+    })
+    assert await asyncio.gather(
+        browser.inner_text("h1"),
+        browser.get_attribute("a", "href"),
+        browser.outer_html("p"),
+        browser.count("li"),
+    ) == ["Title", "/x", "<p>para</p>", 3]
+    assert len(browser._client.sent("DOM.getDocument")) == 1
+
+
+async def test_reads_gathered_on_a_page_that_does_not_answer_share_one_timeout():
+    class Hung(RecordingCDP):
+        async def send(self, method, params=None, session_id=None):
+            await asyncio.Event().wait()
+
+    browser = make_browser(command_timeout=0.05)
+    browser._client = Hung({})  # type: ignore[assignment]
+    async with asyncio.timeout(0.5):  # one timeout after another would take 1s
+        failures = await asyncio.gather(
+            *(browser.count("li") for _ in range(20)), return_exceptions=True
+        )
+    assert all(isinstance(failure, BrowserTimeoutError) for failure in failures)
+
+
+async def test_the_document_is_asked_for_once_whatever_reads_it():
+    browser = make_browser()
+    browser._client = RecordingCDP({  # type: ignore[assignment]
+        "DOM.getAttributes": {"attributes": ["href", "/x"]},
+        "DOM.getOuterHTML": {"outerHTML": "<html></html>"},
+    })
+    assert await browser.get_attribute("a", "href") == "/x"
+    assert await browser.content() == "<html></html>"
+    assert await browser.count("//li") == 0
+    assert await browser.get_attribute("a", "href") == "/x"
+    assert len(browser._client.sent("DOM.getDocument")) == 1
+
+
+async def test_a_new_document_is_asked_for_once_more():
+    browser = make_browser()
+    browser._frame_id = "F"
+    browser._client = RecordingCDP({"DOM.querySelectorAll": {"nodeIds": [3]}})  # type: ignore[assignment]
+    assert await browser.count("li") == 1
+    browser._on_lifecycle({"name": "init", "frameId": "F", "loaderId": "L2"})
+    assert await browser.count("li") == await browser.count("li") == 1
+    assert [m for m, _ in browser._client.calls] == [
+        "DOM.getDocument",
+        "DOM.querySelectorAll",
+        "DOM.getDocument",
+        "DOM.querySelectorAll",
+        "DOM.querySelectorAll",
+    ]
+
+
+async def test_a_read_after_a_navigation_it_was_not_told_of_asks_for_the_document_again():
+    browser = make_browser()
+    browser._client = RecordingCDP({  # type: ignore[assignment]
+        "DOM.getAttributes": {"attributes": ["href", "/x"]},
+    })
+    assert await browser.get_attribute("a", "href") == "/x"
+    browser._client.nodes.clear()  # a new document, and its event has not come yet
+    assert await browser.get_attribute("a", "href") == "/x"
+    assert len(browser._client.sent("DOM.getDocument")) == 2
+
+
+async def test_an_xpath_read_after_a_navigation_it_was_not_told_of_searches_the_new_document():
+    browser = make_browser()
+    browser._client = RecordingCDP({  # type: ignore[assignment]
+        "DOM.performSearch": {"searchId": "s", "resultCount": 1},
+        "DOM.getSearchResults": {"nodeIds": [5]},
+        "Runtime.callFunctionOn": {"result": {"value": True}},
+        "DOM.getOuterHTML": {"outerHTML": "<h1>Hi</h1>"},
+    })
+    assert await browser.outer_html("//h1") == "<h1>Hi</h1>"
+    browser._client.nodes.clear()
+    assert await browser.outer_html("//h1") == "<h1>Hi</h1>"
+    assert await browser.count("//h1") == 1
+    assert len(browser._client.sent("DOM.getDocument")) == 2
+    # a miss in a document that is still there costs no second request
+    browser._client.results["DOM.performSearch"] = {"searchId": "s", "resultCount": 0}
+    assert await browser.outer_html("//h2") is None
+    assert len(browser._client.sent("DOM.getDocument")) == 2
+
+
+async def test_an_xpath_read_the_page_navigates_under_twice_is_a_miss():
+    class Navigating(RecordingCDP):
+        async def send(self, method, params=None, session_id=None):
+            if method == "DOM.getSearchResults":
+                self.nodes.clear()
+            return await super().send(method, params, session_id)
+
+    browser = make_browser()
+    browser._client = Navigating({  # type: ignore[assignment]
+        "DOM.performSearch": {"searchId": "s", "resultCount": 1},
+        "DOM.getSearchResults": {"nodeIds": [5]},
+    })
+    assert await browser.outer_html("//h1") is None
+    assert len(browser._client.sent("DOM.getDocument")) == 2
+
+
+async def test_a_read_the_page_navigates_under_twice_says_so():
+    class Navigating(RecordingCDP):
+        async def send(self, method, params=None, session_id=None):
+            if method == "DOM.querySelector":
+                self.nodes.clear()
+            return await super().send(method, params, session_id)
+
+    browser = make_browser()
+    browser._client = Navigating({})  # type: ignore[assignment]
+    with pytest.raises(
+        CDPError, match="DOM.querySelector 'a': the page navigated while the command ran"
+    ):
+        await browser.get_attribute("a", "href")
+    assert len(browser._client.sent("DOM.getDocument")) == 2
 
 
 SELECT_BOX = {"x": 10, "y": 100, "width": 120, "height": 20}

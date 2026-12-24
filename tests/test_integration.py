@@ -152,3 +152,16 @@ async def test_session_options_reach_the_wire_through_the_pool(httpx_mock, cdp):
         next(r for r in httpx_mock.get_requests() if r.url.path.endswith("/one_time")).content
     )
     assert body["proxy"] == {"type": "datacenter", "country": "us"}
+
+
+async def test_browser_with_keep_alive_stops_a_session_whose_settings_are_a_dict(
+    httpx_mock, cdp
+):
+    _session_endpoints(httpx_mock, count=1)
+    async with AsyncSurfsky(api_token="t", base_url="https://api.test") as client:
+        async with client.browser(
+            keep_alive=True, browser_settings={"inactive_kill_timeout": 300},  # type: ignore[arg-type]
+        ) as browser:
+            assert browser.connected
+    paths = [r.url.path for r in httpx_mock.get_requests()]
+    assert paths == ["/profiles/one_time", "/profiles/sess-0/stop"]

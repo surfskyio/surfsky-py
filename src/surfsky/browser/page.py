@@ -41,6 +41,8 @@ FUNCTION = re.compile(r"^\s*(async\s+)?(function\b|\([^()]*\)\s*=>|[\w$]+\s*=>)"
 # what Chrome answers once the isolated world is gone
 WORLD_GONE = ("Cannot find context", "does not belong to the document")
 
+NAVIGATED = "the page navigated while the command ran."
+
 SELECT_STATE = """function () {
   const box = e => {
     const r = e.getBoundingClientRect();
@@ -97,10 +99,7 @@ def command_failed(method: str, params: dict[str, Any] | None, exc: CDPError) ->
     if selector := (params or {}).get("selector"):
         where = f"{method} {selector!r}"
     if "Could not find node with given id" in str(exc):
-        return CDPError(
-            f"{where}: the page navigated while the command ran.",
-            code=exc.code,
-        )
+        return CDPError(f"{where}: {NAVIGATED}", code=exc.code)
     return CDPError(f"{where}: {exc}", code=exc.code)
 
 
@@ -184,6 +183,8 @@ class Page(Actions):
         self._loader_id: str | None = None  # the main frame's newest document
         self._milestones: set[str] = set()  # the lifecycle events it reached
         self._world_id: int | None = None  # the isolated world's context
+        self._root_id: int | None = None  # the document's root node
+        self._root_lock = asyncio.Lock()
         self._ready = asyncio.Event()
         self._ready.set()
         self._setup_error: Exception | None = None
@@ -367,14 +368,17 @@ class Page(Actions):
         index = history["currentIndex"] + delta
         if not 0 <= index < len(entries):
             return None
-        await self.send("Page.navigateToHistoryEntry", {"entryId": entries[index]["id"]})
+        entry, previous = entries[index], await self.url()
+        await self.send("Page.navigateToHistoryEntry", {"entryId": entry["id"]})
         async with deadline(timeout, "history did not move"):
             while True:
-                moved = await self.send("Page.getNavigationHistory")
-                if moved["currentIndex"] == index:
-                    break
+                with suppress(CDPError):
+                    moved = await self.send("Page.getNavigationHistory")
+                    if moved["currentIndex"] == index:
+                        url = await self.url()
+                        if url and (url == entry["url"] or url != previous):
+                            return url
                 await asyncio.sleep(POLL_INTERVAL)
-        return await self.url()
 
     @property
     def responses(self) -> list[CapturedResponse]:
@@ -724,31 +728,43 @@ class Page(Actions):
                     return True
         return False
 
+    async def _root(self) -> int:
+        limit = self._browser.command_timeout
+        async with deadline(limit, "DOM.getDocument did not answer"), self._root_lock:
+            if self._root_id is None:
+                document = await self.send("DOM.getDocument", {"depth": 0})
+                self._root_id = document["root"]["nodeId"]
+            return self._root_id
+
+    async def _send_to_root(self, method: str, **params: Any) -> Any:
+        for retried in (False, True):
+            try:
+                return await self.send(method, {"nodeId": await self._root(), **params})
+            except CDPError as exc:
+                if NAVIGATED not in str(exc):
+                    raise
+                self._root_id = None
+                if retried:
+                    raise
+
     async def _node_ids(self, selector: str) -> list[int]:
-        document = await self.send("DOM.getDocument", {"depth": 0})
         if as_xpath(selector) is not None:
             return await self._search(selector)
-        found = await self.send(
-            "DOM.querySelectorAll",
-            {"nodeId": document["root"]["nodeId"], "selector": selector},
-        )
+        found = await self._send_to_root("DOM.querySelectorAll", selector=selector)
         return list(found.get("nodeIds") or ()) or await self._search(selector)
 
     async def _node_id(self, selector: str) -> int | None:
-        document = await self.send("DOM.getDocument", {"depth": 0})
         if as_xpath(selector) is not None:
             found = await self._search(selector)
             return found[0] if found else None
-        found = await self.send(
-            "DOM.querySelector",
-            {"nodeId": document["root"]["nodeId"], "selector": selector},
-        )
+        found = await self._send_to_root("DOM.querySelector", selector=selector)
         if node_id := found.get("nodeId"):
             return node_id
         pierced = await self._search(selector)
         return pierced[0] if pierced else None
 
-    async def _search(self, selector: str) -> list[int]:
+    async def _search(self, selector: str, retry: bool = True) -> list[int]:
+        await self._root()
         xpath = as_xpath(selector)
         found = await self.send(
             "DOM.performSearch",
@@ -764,6 +780,9 @@ class Page(Actions):
                 {"searchId": search_id, "fromIndex": 0, "toIndex": total},
             )
             node_ids = list(got.get("nodeIds") or ())
+            if not any(node_ids):
+                self._root_id = None
+                return await self._search(selector, retry=False) if retry else []
             css = None if xpath is not None else selector
             keep = [False] * len(node_ids)
 
@@ -807,8 +826,7 @@ class Page(Actions):
         await self.send("Network.setCookies", {"cookies": params})
 
     async def content(self) -> str:
-        document = await self.send("DOM.getDocument", {"depth": 0})
-        html = await self.send("DOM.getOuterHTML", {"nodeId": document["root"]["nodeId"]})
+        html = await self._send_to_root("DOM.getOuterHTML")
         return html["outerHTML"]
 
     async def title(self) -> str:
@@ -870,7 +888,7 @@ class Page(Actions):
         name, loader_id = event.get("name", ""), event.get("loaderId")
         if name == "init":
             self._loader_id, self._milestones = loader_id, set()
-            self._world_id = None  # worlds belong to a document
+            self._world_id = self._root_id = None  # both belong to a document
         elif loader_id == self._loader_id:
             self._milestones.add(name)
         elif self._loader_id is None:  # replayed on attach: the document found there
