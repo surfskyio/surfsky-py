@@ -54,9 +54,9 @@ async def test_keyboard_type_and_press():
     actions = Recorder()
     await actions.keyboard.type("hi")
     await actions.keyboard.press("Enter")
-    await actions.keyboard.press("a", modifiers=["Control"])
+    await actions.keyboard.press("a", modifiers=["Control", "Shift"])
     assert actions.calls == [
         ("Human.type", {"text": "hi"}),
         ("Human.press", {"key": "Enter"}),
-        ("Human.press", {"key": "a", "modifiers": ["Control"]}),
+        ("Human.press", {"key": "Control+Shift+a"}),
     ]

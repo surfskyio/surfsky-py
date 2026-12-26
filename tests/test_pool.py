@@ -614,6 +614,35 @@ async def test_a_lease_that_outlives_the_pool_stops_its_browser(monkeypatch):
     assert pool._idle == [] and pool._owned == 0
 
 
+async def test_a_lease_waiting_for_a_slot_ends_when_the_pool_closes(monkeypatch):
+    pool = _offline_pool(monkeypatch, concurrency=1)
+    async with pool:
+        holder = pool.lease()
+        await holder.__aenter__()
+        waiter = asyncio.create_task(pool.lease().__aenter__())
+        await asyncio.sleep(0)
+    await holder.__aexit__(None, None, None)
+    with pytest.raises(RuntimeError, match="closed while waiting"):
+        await waiter
+    assert pool._start_browser.await_count == 1
+
+
+async def test_a_lease_waiting_on_a_full_plan_ends_when_the_pool_closes(monkeypatch):
+    pool = _offline_pool(monkeypatch, concurrency=2)
+    start = AsyncMock(side_effect=[FakeBrowser(), _plan_full()])
+    monkeypatch.setattr(pool, "_start_browser", start)
+    async with pool:
+        holder = pool.lease()
+        await holder.__aenter__()
+        waiter = asyncio.create_task(pool.lease().__aenter__())
+        await asyncio.sleep(0.01)
+    async with asyncio.timeout(1):
+        with pytest.raises(RuntimeError, match="closed while waiting"):
+            await waiter
+    await holder.__aexit__(None, None, None)
+    assert start.await_count == 2
+
+
 async def test_a_teardown_cancelled_halfway_still_stops_the_session(monkeypatch):
     stopped: list[str] = []
 

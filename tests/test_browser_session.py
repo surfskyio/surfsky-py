@@ -522,13 +522,33 @@ async def test_an_element_screenshot_clips_to_its_box_in_page_coordinates():
             "DOM.querySelector": {"nodeId": 2},
             "DOM.scrollIntoViewIfNeeded": {},
             "DOM.getBoxModel": {"model": {"content": [10, 20, 90, 20, 90, 60, 10, 60]}},
-            "Page.getLayoutMetrics": {"cssVisualViewport": {"pageX": 0, "pageY": 3000}},
+            "Page.getLayoutMetrics": {
+                "cssVisualViewport": {"pageX": 0, "pageY": 3000},
+                "cssLayoutViewport": {"clientWidth": 1425, "clientHeight": 825},
+            },
             "Page.captureScreenshot": {"data": "aW1n"},
         }
     )
     assert await browser.screenshot(selector="#card") == b"img"
     params = dict(browser._client.calls)["Page.captureScreenshot"]
+    assert params["captureBeyondViewport"] is False
     assert params["clip"] == {"x": 10, "y": 3020, "width": 80, "height": 40, "scale": 1}
+
+
+async def test_an_element_higher_than_the_viewport_is_captured_beyond_it():
+    browser = make_browser()
+    browser._client = RecordingCDP(  # type: ignore[assignment]
+        {
+            "DOM.querySelector": {"nodeId": 2},
+            "DOM.scrollIntoViewIfNeeded": {},
+            "DOM.getBoxModel": {"model": {"content": [0, 0, 80, 0, 80, 900, 0, 900]}},
+            "Page.getLayoutMetrics": {"cssLayoutViewport": {"clientWidth": 1425, "clientHeight": 825}},
+            "Page.captureScreenshot": {"data": "aW1n"},
+        }
+    )
+    await browser.screenshot(selector="#table")
+    params = dict(browser._client.calls)["Page.captureScreenshot"]
+    assert params["captureBeyondViewport"] is True and params["clip"]["height"] == 900
 
 
 async def test_a_full_page_screenshot_takes_the_window_width_and_the_page_height():
@@ -1496,7 +1516,9 @@ async def test_a_read_the_page_navigates_under_twice_says_so():
 SELECT_BOX = {"x": 10, "y": 100, "width": 120, "height": 20}
 
 
-def select_state(*labels, selected=(), disabled=(), hidden=(), boxes=None, box=SELECT_BOX):
+def select_state(
+    *labels, selected=(), disabled=(), hidden=(), boxes=None, box=SELECT_BOX, is_open=False
+):
     options = [
         {
             "value": label.lower(), "label": label, "text": label,
@@ -1505,23 +1527,28 @@ def select_state(*labels, selected=(), disabled=(), hidden=(), boxes=None, box=S
         }
         for i, label in enumerate(labels)
     ]
-    return {"listbox": boxes is not None, "box": box, "viewport": 800, "options": options}
+    return {
+        "listbox": boxes is not None, "open": is_open, "box": box, "viewport": 800,
+        "options": options,
+    }
 
 
 class SelectCDP(RecordingCDP):
-    def __init__(self, *states) -> None:
+    def __init__(self, *states, opens=True) -> None:
         super().__init__({
             "Human.click": {}, "Human.press": {}, "Human.type": {},
             "Human.moveTo": {}, "Human.scroll": {},
         })
-        self.states = list(states)
+        self.states, self.opens = list(states), opens
 
     async def send(self, method, params=None, session_id=None):
         if method != "Runtime.callFunctionOn":
             return await super().send(method, params, session_id)
         self.calls.append((method, params))
+        if "activeElement" in params["functionDeclaration"]:
+            return {"result": {"value": False}}
         if "listbox" not in params["functionDeclaration"]:
-            return {"result": {"value": True}}
+            return {"result": {"value": self.opens}}
         state = self.states.pop(0)
         return {"result": {"value": state() if callable(state) else state}}
 
@@ -1556,6 +1583,29 @@ async def test_select_opens_the_menu_and_arrows_to_a_near_option(current, key):
     ]
 
 
+async def test_select_does_not_click_an_open_list_shut():
+    browser = make_browser()
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*FRUIT, selected=("Choose",), is_open=True),
+        select_state(*FRUIT, selected=("Apple",)),
+    )
+    assert await browser.select_option("#fruit", "apple") == "apple"
+    assert browser._client.human() == [
+        ("Human.press", {"key": "ArrowDown"}), ("Human.press", {"key": "Enter"}),
+    ]
+
+
+async def test_select_sends_no_keys_when_the_click_did_not_open_the_list():
+    browser = make_browser()
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*FRUIT, selected=("Choose",)), opens=False
+    )
+    with pytest.raises(ValueError, match="'#fruit' did not open"):
+        await browser.select_option("#fruit", "apple")
+    [click] = browser._client.human()
+    assert click[0] == "Human.click"
+
+
 async def test_select_returns_an_option_already_chosen():
     browser = make_browser()
     browser._client = SelectCDP(select_state(*FRUIT, selected=("Apple",)))  # type: ignore[assignment]
@@ -1584,14 +1634,49 @@ async def test_select_returns_when_the_change_loads_another_document():
     assert await browser.select_option("#fruit", "apple") == "apple"
 
 
-async def test_select_raises_a_lookup_error_when_the_document_stayed():
+def lost():
+    raise CDPError("No node with given id found")
+
+
+async def test_select_returns_when_the_page_rebuilds_the_select():
+    browser = make_browser()
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*FRUIT, selected=("Choose",)), lost, select_state(*FRUIT, selected=("Apple",))
+    )
+    assert await browser.select_option("#fruit", "apple") == "apple"
+
+
+async def test_select_complains_when_the_rebuilt_select_shows_another_option():
+    browser = make_browser()
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*FRUIT, selected=("Choose",)), lost, select_state(*FRUIT, selected=("Choose",))
+    )
+    with pytest.raises(ValueError, match="'#fruit' did not select 'apple'"):
+        await browser.select_option("#fruit", "apple")
+
+
+async def test_select_does_not_judge_the_choice_by_the_next_document():
     browser = make_browser()
 
-    def lost():
-        raise CDPError("No node with given id found")
+    def next_document():
+        browser._on_lifecycle({"name": "init", "frameId": "", "loaderId": "next"})
+        return select_state(*FRUIT, selected=("Choose",))
 
     browser._client = SelectCDP(  # type: ignore[assignment]
-        select_state(*FRUIT, selected=("Choose",)), lost
+        select_state(*FRUIT, selected=("Choose",)), lost, next_document
+    )
+    assert await browser.select_option("#fruit", "apple") == "apple"
+
+
+async def test_select_raises_a_lookup_error_when_the_page_removed_the_select():
+    browser = make_browser()
+
+    def removed():
+        browser._client.results["DOM.querySelector"] = {}
+        lost()
+
+    browser._client = SelectCDP(  # type: ignore[assignment]
+        select_state(*FRUIT, selected=("Choose",)), removed
     )
     with pytest.raises(CDPError, match="No node with given id found"):
         await browser.select_option("#fruit", "apple")

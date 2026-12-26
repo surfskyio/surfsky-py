@@ -26,7 +26,7 @@ class Keyboard:
         modifiers: list[KeyModifier] | None = None,
         delay: float | None = None,
     ) -> Any:
-        params = cdp_params(key=key, modifiers=modifiers, delay=delay)
+        params = cdp_params(key="+".join([*(modifiers or ()), key]), delay=delay)
         return await self._send("Human.press", params)
 
 

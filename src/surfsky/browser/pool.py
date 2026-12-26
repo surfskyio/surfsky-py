@@ -108,6 +108,7 @@ class BrowserPool:
         tb: TracebackType | None,
     ) -> None:
         self._slots = None
+        self._changed.set()
         idle, self._idle = self._idle, []
         self._owned -= len(idle)
         async with asyncio.TaskGroup() as tg:
@@ -117,16 +118,19 @@ class BrowserPool:
     @asynccontextmanager
     async def lease(self) -> AsyncIterator[Browser]:
         """Take a live browser, give it back on exit."""
-        async with self._require_open():
-            browser = await self._acquire()
+        slots = self._require_open()
+        async with slots:
+            browser = await self._acquire(slots)
             browser._use_count += 1
             try:
                 yield browser
             finally:
                 await finish(self._release(browser))
 
-    async def _acquire(self) -> Browser:
+    async def _acquire(self, slots: asyncio.Semaphore) -> Browser:
         while True:
+            if self._slots is not slots:
+                raise RuntimeError("the pool was closed while waiting for a browser")
             dead = [b for b in self._idle if b.should_recycle]
             if dead:
                 self._idle = [b for b in self._idle if not b.should_recycle]

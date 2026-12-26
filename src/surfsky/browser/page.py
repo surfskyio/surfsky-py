@@ -54,7 +54,9 @@ SELECT_STATE = """function () {
     disabled: o.matches(":disabled"), hidden: getComputedStyle(o).display === "none",
     box: listbox ? box(o) : null,
   }));
-  return {listbox, box: box(this), viewport: innerHeight, options};
+  return {
+    listbox, open: this.matches(":open"), box: box(this), viewport: innerHeight, options,
+  };
 }"""
 
 INNER_TEXT = "function () { return this.innerText }"
@@ -62,6 +64,8 @@ INNER_TEXT = "function () { return this.innerText }"
 MATCHES = "function (s) { return this.nodeType === 1 && (s == null || this.matches(s)) }"
 
 IS_FOCUSED = "function () { return this.getRootNode().activeElement === this }"
+
+IS_OPEN = "function () { return this.matches(':open') }"
 
 IS_MAC = "navigator.platform.startsWith('Mac')"
 
@@ -674,13 +678,14 @@ class Page(Actions):
         box = state["options"][index]["box"] or state["box"]
         if not box["width"] or not box["height"]:
             raise ValueError(f"{selector!r} is not visible")
-        await self.mouse.click(
-            box["x"] + box["width"] * random.uniform(0.3, 0.7),
-            box["y"] + box["height"] * random.uniform(0.3, 0.7),
-        )
+        if not state["open"]:
+            await self.mouse.click(
+                box["x"] + box["width"] * random.uniform(0.3, 0.7),
+                box["y"] + box["height"] * random.uniform(0.3, 0.7),
+            )
         if not state["listbox"]:
-            if not await self._call(node_id, IS_FOCUSED):
-                raise ValueError(f"{selector!r} did not take focus")
+            if not await self._call(node_id, IS_OPEN):
+                raise ValueError(f"{selector!r} did not open")
             at = next((i for i, o in enumerate(options) if o["selected"]), -1)
             shown = [
                 i for i, o in enumerate(options) if not (o["disabled"] or o["hidden"])
@@ -699,7 +704,10 @@ class Page(Actions):
             state = await self._call(node_id, SELECT_STATE)
         except CDPError:
             if self._loader_id == loader_id:
-                raise
+                if (node_id := await self._node_id(selector)) is None:
+                    raise
+                state = await self._call(node_id, SELECT_STATE)
+        if self._loader_id != loader_id:
             return option["value"]
         if [o["value"] for o in state["options"] if o["selected"]] != [option["value"]]:
             raise ValueError(f"{selector!r} did not select {wanted!r}")
@@ -856,7 +864,13 @@ class Page(Actions):
         if quality is not None and format != "png":
             params["quality"] = quality
         if selector is not None:
-            params["clip"] = await self._clip(selector)
+            clip = params["clip"] = await self._clip(selector)
+            metrics = await self.send("Page.getLayoutMetrics")
+            viewport = metrics.get("cssLayoutViewport") or metrics["layoutViewport"]
+            params["captureBeyondViewport"] = (
+                clip["width"] > viewport["clientWidth"]
+                or clip["height"] > viewport["clientHeight"]
+            )
         elif full_page:
             metrics = await self.send("Page.getLayoutMetrics")
             viewport = metrics.get("cssLayoutViewport") or metrics["layoutViewport"]
