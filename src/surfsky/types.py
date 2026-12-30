@@ -503,6 +503,16 @@ class ProxyTraffic(Model):
     residential: TrafficStats | None = None
 
 
+class PlatformArch(Model):
+    arch: Arch | str
+    os_versions: list[str] = Field(default_factory=list)
+
+
+class Platform(Model):
+    os: OS | str
+    archs: list[PlatformArch] = Field(default_factory=list)
+
+
 class Renderer(Model):
     value: str
     platform: str | None = None
@@ -605,6 +615,8 @@ __all__ = [
     "TrafficStats",
     "DatacenterTraffic",
     "ProxyTraffic",
+    "PlatformArch",
+    "Platform",
     "Renderer",
     "Screen",
     "DeviceModel",

@@ -193,6 +193,7 @@ def test_every_async_resource_mirrors_its_sync_twin(module: str):
 # the wrong endpoint. (method, args, kwargs, "VERB /path", the data it parses)
 _ASYNC_CALLS: list[tuple[str, tuple, dict, str, object]] = [
     ("account.browser_limits", (), {}, "GET /users/browser-limits", {}),
+    ("fingerprints.platforms", (), {}, "GET /fingerprint/platforms", []),
     ("fingerprints.renderers", ("win", "x86"), {}, "GET /fingerprint/renderers", []),
     ("fingerprints.screens", ("win", "x86"), {}, "GET /fingerprint/screens", []),
     ("fingerprints.device_models", (), {}, "GET /fingerprint/device_models", []),

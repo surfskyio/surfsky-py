@@ -1,6 +1,18 @@
 _BASE = "https://api.test/fingerprint"
 
 
+def test_platforms_lists_the_versions_of_each_os_and_arch(httpx_mock, client):
+    httpx_mock.add_response(
+        method="GET", url=f"{_BASE}/platforms",
+        json={"success": True, "data": [
+            {"os": "win", "archs": [{"arch": "x86", "os_versions": ["10", "11"]}]}
+        ]},
+    )
+    [platform] = client.fingerprints.platforms()
+    [arch] = platform.archs
+    assert (platform.os, arch.arch, arch.os_versions) == ("win", "x86", ["10", "11"])
+
+
 def test_renderers_and_screens_send_the_platform_pair(httpx_mock, client):
     # both are required: the catalogue differs per OS/arch
     httpx_mock.add_response(

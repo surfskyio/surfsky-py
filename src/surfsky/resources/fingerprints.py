@@ -1,10 +1,14 @@
 from typing import TYPE_CHECKING
 
 from ..transport import Spec, list_of
-from ..types import OS, Arch, DeviceModel, DeviceType, Renderer, Screen
+from ..types import OS, Arch, DeviceModel, DeviceType, Platform, Renderer, Screen
 
 if TYPE_CHECKING:
     from ..client import AsyncSurfsky, Surfsky
+
+
+def platforms() -> Spec[list[Platform]]:
+    return Spec("GET", "/fingerprint/platforms", parse=list_of(Platform))
 
 
 def renderers(os: OS, os_arch: Arch) -> Spec[list[Renderer]]:
@@ -39,6 +43,9 @@ class Fingerprints:
     def __init__(self, client: "Surfsky") -> None:
         self.client = client
 
+    def platforms(self) -> list[Platform]:
+        return self.client.call(platforms())
+
     def renderers(self, os: OS, os_arch: Arch) -> list[Renderer]:
         return self.client.call(renderers(os, os_arch))
 
@@ -59,6 +66,9 @@ class Fingerprints:
 class AsyncFingerprints:
     def __init__(self, client: "AsyncSurfsky") -> None:
         self.client = client
+
+    async def platforms(self) -> list[Platform]:
+        return await self.client.call(platforms())
 
     async def renderers(self, os: OS, os_arch: Arch) -> list[Renderer]:
         return await self.client.call(renderers(os, os_arch))
