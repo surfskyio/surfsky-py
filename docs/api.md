@@ -20,9 +20,10 @@ default 30, and raise `BrowserTimeoutError`.
 | `request(method, path, json=None, params=None, ...)`                                                                  | Raw call. Returns `httpx.Response`, never raises on status.                                                                                                                                                                                                    |
 
 Session options: `fingerprint`, `proxy`, `browser_settings`
-(`inactive_kill_timeout`, `cache_enabled`, `cache_key`), `enable_chromedriver`,
-`extensions` (up to 5 uuids), `proxy_blacklist`, `domain_routes`, `cookies`.
-`fingerprint` and `cookies` apply to one-time sessions only.
+(`inactive_kill_timeout`, `cache_enabled`, `cache_key`, `flags`, `ca_certificates`),
+`enable_chromedriver`, `extensions` (up to 5 uuids), `proxy_blacklist`, `domain_routes`,
+`cookies`. `fingerprint` and `cookies` apply to one-time sessions only.
+`flags` are Chromium flags, `ca_certificates` are PEM strings of CAs to trust.
 `proxy` is your own proxy URL or a `Proxy`: `type` (`datacenter`, `residential` or `mobile`;
 left out, the service chooses), the location (`country`, with optional `region`, `city` and
 `asn`; or `pool`; or `lat` with `lon`) and how long the IP lasts (`session_minutes`,

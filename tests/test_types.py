@@ -38,6 +38,13 @@ def test_one_time_request_with_geo_proxy():
     assert body["browser_settings"] == {"inactive_kill_timeout": 60}
 
 
+def test_flags_and_ca_certificates_on_both_start_requests():
+    sent = {"flags": ["--force-dark-mode"], "ca_certificates": ["-----BEGIN CERTIFICATE-----"]}
+    settings = BrowserSettings(**sent)
+    assert dump(OneTimeStartRequest(browser_settings=settings)) == {"browser_settings": sent}
+    assert dump(ProfileStartRequest(browser_settings=settings)) == {"browser_settings": sent}
+
+
 def test_anti_captcha_on_both_start_requests():
     anti = AntiCaptcha(enabled=True, auto_captcha_types=["datadome_click"])
     sent = {"enabled": True, "auto_captcha_types": ["datadome_click"]}

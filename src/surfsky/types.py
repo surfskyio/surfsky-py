@@ -109,6 +109,8 @@ class BrowserSettings(Request):
     inactive_kill_timeout: int | None = None
     cache_enabled: bool | None = None
     cache_key: str | None = None
+    flags: list[str] | None = None
+    ca_certificates: list[str] | None = None
 
 
 class AntiCaptcha(Request):
